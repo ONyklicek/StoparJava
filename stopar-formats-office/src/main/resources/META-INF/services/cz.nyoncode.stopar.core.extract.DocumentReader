@@ -1,0 +1,5 @@
+cz.nyoncode.stopar.formats.ooxml.OoxmlReader
+cz.nyoncode.stopar.formats.odf.OpenDocumentReader
+cz.nyoncode.stopar.formats.archive.ZipReader
+cz.nyoncode.stopar.formats.doc.WordBinaryReader
+cz.nyoncode.stopar.formats.xls.ExcelBinaryReader
