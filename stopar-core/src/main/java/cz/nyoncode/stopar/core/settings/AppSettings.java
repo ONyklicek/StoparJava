@@ -215,7 +215,7 @@ public final class AppSettings {
         this.theme = theme == null ? "System" : theme;
     }
 
-    /** Where to ask whether a newer build exists; anything that is not an http(s) address means never ask. */
+    /** Where to ask whether a newer build exists; anything that is not an https address means never ask. */
     public String getUpdateUrl() {
         return updateUrl;
     }

@@ -38,7 +38,7 @@ public final class Policy {
     /**
      * Which address to ask: the prescribed one when there is one, otherwise whatever the settings say.
      * A value that is there but is not an address means the check is off — the update check turns
-     * down anything that is not absolute http(s), so that needs no special case.
+     * down anything that is not an absolute https address, so that needs no special case.
      */
     public static String addressOr(String configured) {
         String prescribed = updateUrl();

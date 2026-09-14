@@ -49,7 +49,8 @@ public final class Updates {
 
     /**
      * Asks the server what the newest build is. Null when there is nothing newer, when the address is
-     * not an absolute http(s) address, or when anything at all goes wrong.
+     * not an absolute https address (so "vypnuto" or a blank value turns the check off), or when
+     * anything at all goes wrong.
      */
     public static @Nullable Release check(@Nullable String endpoint) {
         URL address = httpAddress(endpoint);
@@ -79,8 +80,9 @@ public final class Updates {
     }
 
     /**
-     * The release in the answer if it is newer than {@code current} and complete enough to install,
-     * otherwise null. Split out from the request so it can be tested without a server.
+     * The release in the answer if it is newer than {@code current}, to be fetched over https and
+     * complete enough to install, otherwise null. Split out from the request so it can be tested
+     * without a server.
      */
     public static @Nullable Release offered(String json, Version current) {
         Object parsed;
@@ -309,7 +311,11 @@ public final class Updates {
         return Files.isRegularFile(bin) ? bin.toString() : (windows ? "javaw" : "java");
     }
 
-    /** An absolute http or https address, or null. */
+    /**
+     * An absolute https address, or null. Plain http is refused on purpose: the hash that proves a
+     * download is genuine arrives in the same answer, so over an unencrypted connection whoever can
+     * change the file can change the hash too.
+     */
     static @Nullable URL httpAddress(@Nullable String text) {
         if (Texts.isBlank(text)) {
             return null;
@@ -318,7 +324,7 @@ public final class Updates {
             URI uri = new URI(Texts.trim(text));
             String scheme = uri.getScheme();
             if (!uri.isAbsolute() || scheme == null || uri.getHost() == null
-                    || !(scheme.equalsIgnoreCase("http") || scheme.equalsIgnoreCase("https"))) {
+                    || !scheme.equalsIgnoreCase("https")) {
                 return null;
             }
             return uri.toURL();
@@ -327,7 +333,7 @@ public final class Updates {
         }
     }
 
-    /** Follows redirects, including from http to https, which the JDK leaves to the caller. */
+    /** Follows redirects itself, so none of them can lead away from https. */
     private static HttpURLConnection open(URL address) throws IOException {
         URL current = address;
         for (int hop = 0; hop < 5; hop++) {
