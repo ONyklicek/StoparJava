@@ -87,7 +87,7 @@ public final class Updates {
     public static @Nullable Release offered(String json, Version current) {
         Object parsed;
         try {
-            parsed = Json.parse(json.startsWith("﻿") ? json.substring(1) : json);
+            parsed = Json.parse(json.startsWith("\uFEFF") ? json.substring(1) : json);
         } catch (RuntimeException e) {
             return null;
         }

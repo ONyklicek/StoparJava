@@ -35,7 +35,7 @@ public final class CsvResultWriter implements ResultWriter {
     @Override
     public void write(ExportTable table, OutputStream out) throws IOException {
         Writer writer = new BufferedWriter(new OutputStreamWriter(out, StandardCharsets.UTF_8));
-        writer.write('﻿');
+        writer.write('\uFEFF');
         line(writer, table.headers());
         for (List<String> row : table.rows()) {
             line(writer, row);

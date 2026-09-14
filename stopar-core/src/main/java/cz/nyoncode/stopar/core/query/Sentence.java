@@ -32,7 +32,7 @@ public final class Sentence {
      * A number is written with grouped thousands as readily as without. The class holds a no-break
      * space and an ordinary one.
      */
-    static final String NUMBER_PATTERN = "-?\\d{1,3}(?:[  ]\\d{3})+(?:[.,]\\d+)?|-?\\d+(?:[.,]\\d+)?";
+    static final String NUMBER_PATTERN = "-?\\d{1,3}(?:[\u00A0 ]\\d{3})+(?:[.,]\\d+)?|-?\\d+(?:[.,]\\d+)?";
 
     static final String DATE_PATTERN = "\\d{1,2}\\.\\s?\\d{1,2}\\.\\s?\\d{2,4}";
 

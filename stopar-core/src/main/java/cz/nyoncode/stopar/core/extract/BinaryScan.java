@@ -50,7 +50,7 @@ final class BinaryScan {
         StringBuilder sb = new StringBuilder(text.length());
         for (int i = 0; i < text.length(); i++) {
             char c = text.charAt(i);
-            sb.append(Chars.isControl(c) || c == '�' || Chars.isNoncharacter(c) ? ' ' : c);
+            sb.append(Chars.isControl(c) || c == '\uFFFD' || Chars.isNoncharacter(c) ? ' ' : c);
         }
         return sb.toString();
     }

@@ -499,7 +499,7 @@ public final class AppSettings {
             if (Files.isRegularFile(path)) {
                 byte[] bytes = Files.readAllBytes(path);
                 String text = new String(bytes, StandardCharsets.UTF_8);
-                if (text.startsWith("﻿")) {
+                if (text.startsWith("\uFEFF")) {
                     text = text.substring(1);
                 }
                 Object parsed = Json.parse(text);
