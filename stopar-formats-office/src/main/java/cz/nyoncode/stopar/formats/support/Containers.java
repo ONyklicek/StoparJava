@@ -34,7 +34,7 @@ public final class Containers {
             throw e;
         } catch (IOException | RuntimeException e) {
             if (isEncryptedOffice(input)) {
-                throw new ExtractionFailedException(LOCKED, e);
+                throw ExtractionFailedException.locked(LOCKED, e);
             }
             throw new ExtractionFailedException(DAMAGED, e);
         }

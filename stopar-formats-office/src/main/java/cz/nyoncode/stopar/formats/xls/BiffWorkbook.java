@@ -147,7 +147,7 @@ final class BiffWorkbook {
             int body = at + 4;
             switch (type) {
                 case FILEPASS:
-                    throw new ExtractionFailedException(LOCKED);
+                    throw ExtractionFailedException.locked(LOCKED);
                 case BOUNDSHEET: {
                     Continued record = Continued.at(data, at);
                     record.skip(4);

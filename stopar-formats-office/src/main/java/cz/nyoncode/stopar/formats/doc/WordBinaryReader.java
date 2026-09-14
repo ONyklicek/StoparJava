@@ -93,7 +93,7 @@ public final class WordBinaryReader implements DocumentReader {
         int flags = LittleEndian.u16(document, 0x0A);
         if ((flags & 0x0100) != 0) {
             // fEncrypted: the text is ciphered and no amount of reading gets it out.
-            throw new ExtractionFailedException(LOCKED);
+            throw ExtractionFailedException.locked(LOCKED);
         }
         byte[] table = stream(file, (flags & 0x0200) != 0 ? "1Table" : "0Table");
 

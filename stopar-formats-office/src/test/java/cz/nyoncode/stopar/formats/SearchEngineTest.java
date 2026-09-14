@@ -80,4 +80,21 @@ class SearchEngineTest {
         FileResult date = Documents.search(root, "14.03.2026", SearchMode.CONTENT, false).result("stary.xls");
         assertEquals("List1!B8", date.location());
     }
+
+    /**
+     * A locked workbook is listed as locked and not dug through with the crude scan: its bytes are
+     * encrypted, and text the scan found in them would be noise passing for hits.
+     */
+    @Test
+    void a_locked_workbook_is_reported_and_not_scanned(@TempDir Path folder) throws IOException {
+        Xls locked = new Xls().locked();
+        locked.sheet("List1").label(0, 0, "tajemstvi");
+        Files.write(folder.resolve("zamceny.xls"), locked.build());
+
+        Documents.Outcome outcome = Documents.search(folder, "tajemstvi", SearchMode.CONTENT, false);
+
+        assertTrue(outcome.results.isEmpty(), outcome.results.toString());
+        assertEquals(1, outcome.errors.size(), outcome.errors.toString());
+        assertEquals("Sešit Excelu je chráněný heslem.", outcome.errors.get(0).reason());
+    }
 }

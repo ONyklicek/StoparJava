@@ -164,6 +164,7 @@ public final class SearchEngine {
             workers.add(thread);
             thread.start();
         }
+        boolean interrupted = false;
         for (Thread thread : workers) {
             boolean joined = false;
             while (!joined) {
@@ -171,10 +172,14 @@ public final class SearchEngine {
                     thread.join();
                     joined = true;
                 } catch (InterruptedException e) {
+                    // Stop the workers and wait for them all the same; the flag is restored at the end.
                     token.cancel();
-                    Thread.currentThread().interrupt();
+                    interrupted = true;
                 }
             }
+        }
+        if (interrupted) {
+            Thread.currentThread().interrupt();
         }
 
         boolean cancelled = token.isCancelled();
@@ -459,7 +464,7 @@ public final class SearchEngine {
                 result.setUnreadableReason(e.getMessage());
                 problems.tooSlowToFinish(location, e.getMessage());
             } catch (ExtractionFailedException e) {
-                if (!extractors.hasBinaryFallback(extension)) {
+                if (e.isLocked() || !extractors.hasBinaryFallback(extension)) {
                     result.setUnreadableReason(e.getMessage());
                     problems.error(location, e.getMessage());
                     return;

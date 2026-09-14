@@ -52,7 +52,7 @@ public final class OpenDocumentReader implements DocumentReader {
             ZipArchive zip = Containers.open(input);
             if (isEncrypted(zip)) {
                 // The parts are there but ciphered: reading them gives nothing or noise.
-                throw new ExtractionFailedException(Containers.LOCKED);
+                throw ExtractionFailedException.locked(Containers.LOCKED);
             }
             for (String part : new String[] {"content.xml", "styles.xml"}) {
                 context.token().throwIfCancelled();

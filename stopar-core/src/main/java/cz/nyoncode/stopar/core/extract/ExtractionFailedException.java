@@ -12,11 +12,34 @@ public final class ExtractionFailedException extends IOException {
 
     private static final long serialVersionUID = 1L;
 
+    private final boolean locked;
+
     public ExtractionFailedException(String message) {
-        super(message);
+        this(message, null, false);
     }
 
     public ExtractionFailedException(String message, @Nullable Throwable cause) {
+        this(message, cause, false);
+    }
+
+    private ExtractionFailedException(String message, @Nullable Throwable cause, boolean locked) {
         super(message, cause);
+        this.locked = locked;
+    }
+
+    /**
+     * The document is locked with a password. Such a file is not retried with the crude scan: its
+     * bytes are encrypted, and anything the scan dug out of them would be noise passing for hits.
+     */
+    public static ExtractionFailedException locked(String message, @Nullable Throwable cause) {
+        return new ExtractionFailedException(message, cause, true);
+    }
+
+    public static ExtractionFailedException locked(String message) {
+        return locked(message, null);
+    }
+
+    public boolean isLocked() {
+        return locked;
     }
 }
