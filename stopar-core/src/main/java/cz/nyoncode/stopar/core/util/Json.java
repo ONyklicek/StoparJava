@@ -8,7 +8,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * Minimal JSON codec for the settings file and the update server's answer.
+ * Minimal JSON codec for the settings file.
  *
  * <p>Objects, arrays, strings, numbers, booleans and null. Parsing is defensive: bounded nesting
  * depth and string length, trailing content and unescaped control characters are rejected. Integers

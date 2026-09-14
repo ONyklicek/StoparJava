@@ -31,13 +31,6 @@ public final class SearchOptions {
 
         public static final String EXCLUDED_FILES = "";
 
-        /**
-         * Where a copy asks whether a newer build exists. Every failure along the way is silent, so a
-         * server without such an endpoint behaves exactly as no address at all. Switching it off means
-         * writing something that is not an address; blank means "never set".
-         */
-        public static final String UPDATE_URL = "https://nyoncode.cz/api/updates/stopar/stable/java/jar";
-
         private Defaults() {
         }
 

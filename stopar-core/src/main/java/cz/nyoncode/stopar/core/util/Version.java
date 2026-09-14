@@ -1,4 +1,4 @@
-package cz.nyoncode.stopar.core.update;
+package cz.nyoncode.stopar.core.util;
 
 import cz.nyoncode.stopar.core.annotation.Immutable;
 import cz.nyoncode.stopar.core.annotation.Nullable;

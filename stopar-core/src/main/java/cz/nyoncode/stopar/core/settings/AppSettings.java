@@ -38,7 +38,7 @@ public final class AppSettings {
     /** The file that makes a copy portable. It ships in the portable download and nowhere else. */
     public static final String PORTABLE_MARKER = "Stopar.portable";
 
-    /** The file name. Not the original's own, so the two editions never overwrite each other's update address. */
+    /** The file name. Not the original's own: the two editions keep their own files and never overwrite each other. */
     public static final String FILE_NAME = "settings-java.json";
 
     /** What the original application called its file; read once when this edition has none yet. */
@@ -74,8 +74,6 @@ public final class AppSettings {
     private int maxDegreeOfParallelism = SearchOptions.Defaults.parallelism();
     private boolean filtersExpanded;
     private String theme = "System";
-    private String updateUrl = SearchOptions.Defaults.UPDATE_URL;
-    private String declinedVersion = "";
     private double windowWidth = 1280;
     private double windowHeight = 800;
     private boolean windowMaximized;
@@ -213,24 +211,6 @@ public final class AppSettings {
 
     public void setTheme(@Nullable String theme) {
         this.theme = theme == null ? "System" : theme;
-    }
-
-    /** Where to ask whether a newer build exists; anything that is not an https address means never ask. */
-    public String getUpdateUrl() {
-        return updateUrl;
-    }
-
-    public void setUpdateUrl(@Nullable String updateUrl) {
-        this.updateUrl = Texts.orEmpty(updateUrl);
-    }
-
-    /** A version the user said no to, so the offer is made once and not every day. */
-    public String getDeclinedVersion() {
-        return declinedVersion;
-    }
-
-    public void setDeclinedVersion(@Nullable String declinedVersion) {
-        this.declinedVersion = Texts.orEmpty(declinedVersion);
     }
 
     public double getWindowWidth() {
@@ -479,15 +459,11 @@ public final class AppSettings {
     public static AppSettings load() {
         Path path = filePath();
         if (!Files.exists(path)) {
-            // First run of this edition beside the original: take over what the person set up there,
-            // except where updates come from, which is this edition's own.
+            // First run of this edition beside the original: take over what the person set up there.
             Path parent = path.getParent();
             Path original = parent == null ? null : parent.resolve(ORIGINAL_FILE_NAME);
             if (original != null && Files.isRegularFile(original)) {
-                AppSettings imported = load(original);
-                imported.updateUrl = SearchOptions.Defaults.UPDATE_URL;
-                imported.declinedVersion = "";
-                return imported;
+                return load(original);
             }
         }
         return load(path);
@@ -510,11 +486,6 @@ public final class AppSettings {
                     }
                     if (FORMER_EXCLUDED_FILES.contains(loaded.excludedFiles)) {
                         loaded.excludedFiles = SearchOptions.Defaults.EXCLUDED_FILES;
-                    }
-                    // Blank means "never set" and takes the built-in address; anything somebody did
-                    // write, address or not, is left alone.
-                    if (Texts.isBlank(loaded.updateUrl)) {
-                        loaded.updateUrl = SearchOptions.Defaults.UPDATE_URL;
                     }
                     return loaded;
                 }
@@ -565,8 +536,6 @@ public final class AppSettings {
         m.put("MaxDegreeOfParallelism", (long) maxDegreeOfParallelism);
         m.put("FiltersExpanded", filtersExpanded);
         m.put("Theme", theme);
-        m.put("UpdateUrl", updateUrl);
-        m.put("DeclinedVersion", declinedVersion);
         m.put("WindowWidth", windowWidth);
         m.put("WindowHeight", windowHeight);
         m.put("WindowMaximized", windowMaximized);
@@ -622,8 +591,6 @@ public final class AppSettings {
         s.maxDegreeOfParallelism = integer(m, "MaxDegreeOfParallelism", s.maxDegreeOfParallelism);
         s.filtersExpanded = bool(m, "FiltersExpanded", s.filtersExpanded);
         s.theme = string(m, "Theme", s.theme);
-        s.updateUrl = string(m, "UpdateUrl", s.updateUrl);
-        s.declinedVersion = string(m, "DeclinedVersion", s.declinedVersion);
         s.windowWidth = number(m, "WindowWidth", s.windowWidth);
         s.windowHeight = number(m, "WindowHeight", s.windowHeight);
         s.windowMaximized = bool(m, "WindowMaximized", s.windowMaximized);
