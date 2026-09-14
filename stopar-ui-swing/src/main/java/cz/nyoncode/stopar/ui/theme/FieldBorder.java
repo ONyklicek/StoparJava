@@ -55,7 +55,9 @@ public final class FieldBorder extends AbstractBorder implements UIResource {
 
     @Override
     public Insets getBorderInsets(Component c, Insets insets) {
-        insets.set(6, 10, 6, 10);
+        boolean clearable = c instanceof javax.swing.JComponent
+                && Boolean.TRUE.equals(((javax.swing.JComponent) c).getClientProperty(FlatTextFieldUI.CLEAR_BUTTON));
+        insets.set(6, 10, 6, clearable ? 30 : 10);
         return insets;
     }
 }
