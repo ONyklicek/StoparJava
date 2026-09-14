@@ -118,8 +118,9 @@ public final class StoparLookAndFeel extends MetalLookAndFeel {
         table.put("RadioButton.foreground", text);
         table.put("RadioButton.icon", new CheckIcon(true));
         table.put("RadioButton.disabledText", new ColorUIResource(p.disabled));
-        table.put("CheckBox.focus", new ColorUIResource(p.focus));
-        table.put("RadioButton.focus", new ColorUIResource(p.focus));
+        // The icon draws its own focus ring; Metal's dotted rectangle around the text is not wanted.
+        table.put("CheckBox.focus", new ColorUIResource(new Color(0, 0, 0, 0)));
+        table.put("RadioButton.focus", new ColorUIResource(new Color(0, 0, 0, 0)));
 
         table.put("ComboBox.background", new ColorUIResource(p.input));
         table.put("ComboBox.foreground", text);

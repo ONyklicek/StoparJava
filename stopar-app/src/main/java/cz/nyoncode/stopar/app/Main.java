@@ -1,0 +1,88 @@
+package cz.nyoncode.stopar.app;
+
+import cz.nyoncode.stopar.core.annotation.Nullable;
+import cz.nyoncode.stopar.core.extract.Extractors;
+import cz.nyoncode.stopar.core.settings.AppSettings;
+import cz.nyoncode.stopar.ui.dialog.SplashWindow;
+import cz.nyoncode.stopar.ui.main.MainWindow;
+import cz.nyoncode.stopar.ui.theme.Theme;
+
+import javax.swing.JOptionPane;
+import javax.swing.SwingUtilities;
+import java.awt.Window;
+import java.util.Locale;
+
+/**
+ * Starts Stopař: the splash with the real start-up steps, the settings, the theme, the window. Every
+ * exception nothing else caught ends up in the window's list of problems rather than killing it.
+ */
+public final class Main {
+
+    private Main() {
+    }
+
+    public static void main(String[] args) {
+        // Czech everywhere the JDK formats something on its own (file choosers, option panes).
+        Locale.setDefault(new Locale("cs", "CZ"));
+        System.setProperty("awt.useSystemAAFontSettings", "on");
+        System.setProperty("swing.aatext", "true");
+        for (String arg : args) {
+            if ("--software".equalsIgnoreCase(arg)) {
+                // White windows on some remote desktops and virtual machines come from Direct3D.
+                System.setProperty("sun.java2d.d3d", "false");
+                System.setProperty("sun.java2d.noddraw", "true");
+            }
+        }
+
+        SwingUtilities.invokeLater(Main::start);
+    }
+
+    private static void start() {
+        SplashWindow splash = SplashWindow.open();
+        Thread startup = new Thread(() -> {
+            AppSettings settings;
+            try {
+                splash.step("Připravuji čtení dokumentů…", 20);
+                Extractors.standard();
+                pause();
+                splash.step("Načítám nastavení…", 50);
+                settings = AppSettings.load();
+                pause();
+            } catch (RuntimeException e) {
+                settings = new AppSettings();
+            }
+            AppSettings loaded = settings;
+            SwingUtilities.invokeLater(() -> {
+                splash.step("Připravuji vzhled…", 78);
+                Theme.apply(Theme.Mode.fromSetting(loaded.getTheme()));
+                splash.step("Otevírám okno…", 100);
+                MainWindow window = new MainWindow(loaded);
+                installFailureHandler(window);
+                window.setVisible(true);
+                splash.close();
+            });
+        }, "stopar-startup");
+        startup.setDaemon(true);
+        startup.start();
+    }
+
+    /** A short pause so each step is seen; start-up is quick enough that the splash would only flicker. */
+    private static void pause() {
+        try {
+            Thread.sleep(90);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    private static void installFailureHandler(@Nullable MainWindow window) {
+        Thread.setDefaultUncaughtExceptionHandler((thread, failure) -> SwingUtilities.invokeLater(() -> {
+            if (window != null && window.isDisplayable()) {
+                window.showFailure(failure);
+            } else {
+                Window owner = null;
+                JOptionPane.showMessageDialog(owner, "Stopař narazil na chybu: " + failure, "Stopař", JOptionPane.ERROR_MESSAGE);
+            }
+        }));
+    }
+}

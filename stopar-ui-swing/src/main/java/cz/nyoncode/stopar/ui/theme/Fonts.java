@@ -15,7 +15,7 @@ public final class Fonts {
                     : GraphicsEnvironment.getLocalGraphicsEnvironment().getAvailableFontFamilyNames()));
 
     private static final String UI_FAMILY = first(Arrays.asList(
-            "Segoe UI Variable Text", "Segoe UI", ".AppleSystemUIFont", "SF Pro Text", "Helvetica Neue",
+            "Segoe UI Variable Text", "Segoe UI", "Helvetica Neue", "SF Pro Text",
             "Noto Sans", "Ubuntu", "DejaVu Sans"), Font.DIALOG);
 
     private static final String MONO_FAMILY = first(Arrays.asList(

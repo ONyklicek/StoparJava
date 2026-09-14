@@ -58,7 +58,7 @@ final class CheckIcon implements Icon, UIResource {
                 g2.setStroke(new BasicStroke(1f));
                 g2.draw(outline);
             }
-            if (c.hasFocus() && ((AbstractButton) c).isFocusPainted()) {
+            if (c.hasFocus()) {
                 g2.setColor(Contrast.withAlpha(p.focus, 140));
                 g2.setStroke(new BasicStroke(1.5f));
                 g2.draw(radio ? new Ellipse2D.Float(-1.5f, -1.5f, SIZE + 2f, SIZE + 2f)
