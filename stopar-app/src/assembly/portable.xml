@@ -1,0 +1,28 @@
+<assembly xmlns="http://maven.apache.org/ASSEMBLY/2.2.0"
+          xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+          xsi:schemaLocation="http://maven.apache.org/ASSEMBLY/2.2.0 https://maven.apache.org/xsd/assembly-2.2.0.xsd">
+    <!-- Portable download: the jar, the marker that keeps settings beside it, and a starter. -->
+    <id>portable</id>
+    <formats>
+        <format>zip</format>
+    </formats>
+    <baseDirectory>Stopar</baseDirectory>
+    <files>
+        <file>
+            <source>${project.build.directory}/${project.artifactId}-${project.version}-standalone.jar</source>
+            <destName>Stopar.jar</destName>
+        </file>
+        <file>
+            <source>src/portable/Stopar.portable</source>
+        </file>
+        <file>
+            <source>src/portable/Stopar.cmd</source>
+            <lineEnding>crlf</lineEnding>
+        </file>
+        <file>
+            <source>src/portable/Stopar.sh</source>
+            <fileMode>0755</fileMode>
+            <lineEnding>lf</lineEnding>
+        </file>
+    </files>
+</assembly>

@@ -12,7 +12,7 @@
 
     <artifactId>stopar-app</artifactId>
     <name>Stopař :: App</name>
-    <description>Composition root: launcher, updater and packaging into one standalone jar.</description>
+    <description>Composition root: launcher, standalone jar and portable zip.</description>
 
     <dependencies>
         <dependency>
@@ -122,22 +122,26 @@
                     </execution>
                 </executions>
             </plugin>
+            <!-- Portable zip (target/stopar-app-VERSION-portable.zip), built after the standalone jar. -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-assembly-plugin</artifactId>
+                <executions>
+                    <execution>
+                        <id>portable-zip</id>
+                        <phase>package</phase>
+                        <goals>
+                            <goal>single</goal>
+                        </goals>
+                        <configuration>
+                            <descriptors>
+                                <descriptor>src/assembly/portable.xml</descriptor>
+                            </descriptors>
+                            <appendAssemblyId>true</appendAssemblyId>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
         </plugins>
-        <resources>
-            <resource>
-                <directory>src/main/resources</directory>
-                <filtering>true</filtering>
-                <includes>
-                    <include>**/version.properties</include>
-                </includes>
-            </resource>
-            <resource>
-                <directory>src/main/resources</directory>
-                <filtering>false</filtering>
-                <excludes>
-                    <exclude>**/version.properties</exclude>
-                </excludes>
-            </resource>
-        </resources>
     </build>
 </project>
