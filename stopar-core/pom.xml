@@ -14,4 +14,22 @@
     <name>Stopař :: Core</name>
     <description>Search engine, matching, queries, settings, SPI and the plain-text readers. Pure JDK: the module has no dependencies, and ModuleIsolationTest restricts imports to JDK packages.</description>
 
+    <build>
+        <resources>
+            <resource>
+                <directory>src/main/resources</directory>
+                <filtering>true</filtering>
+                <includes>
+                    <include>**/version.properties</include>
+                </includes>
+            </resource>
+            <resource>
+                <directory>src/main/resources</directory>
+                <filtering>false</filtering>
+                <excludes>
+                    <exclude>**/version.properties</exclude>
+                </excludes>
+            </resource>
+        </resources>
+    </build>
 </project>
