@@ -1,0 +1,24 @@
+### Maven ###
+target/
+dist/
+.mvn/wrapper/maven-wrapper.jar
+
+### IDE (local) ###
+.idea/
+*.iml
+out/
+.vscode/
+.classpath
+.project
+.settings
+
+### Mac OS ###
+.DS_Store
+
+### AI assistants / local tooling ###
+.claude/
+.mcp.json
+CLAUDE.md
+
+### Local sample documents (real files are not committed) ###
+dev/samples/

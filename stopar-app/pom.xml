@@ -1,0 +1,143 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>cz.nyoncode.stopar</groupId>
+        <artifactId>stopar-parent</artifactId>
+        <version>1.0.0</version>
+    </parent>
+
+    <artifactId>stopar-app</artifactId>
+    <name>Stopař :: App</name>
+    <description>Composition root: launcher, updater and packaging into one standalone jar.</description>
+
+    <dependencies>
+        <dependency>
+            <groupId>cz.nyoncode.stopar</groupId>
+            <artifactId>stopar-core</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>cz.nyoncode.stopar</groupId>
+            <artifactId>stopar-ui-swing</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>cz.nyoncode.stopar</groupId>
+            <artifactId>stopar-formats-office</artifactId>
+            <scope>runtime</scope>
+        </dependency>
+        <dependency>
+            <groupId>cz.nyoncode.stopar</groupId>
+            <artifactId>stopar-reader-pdf</artifactId>
+            <scope>runtime</scope>
+        </dependency>
+        <dependency>
+            <groupId>cz.nyoncode.stopar</groupId>
+            <artifactId>stopar-export-xlsx</artifactId>
+            <scope>runtime</scope>
+        </dependency>
+        <dependency>
+            <groupId>cz.nyoncode.stopar</groupId>
+            <artifactId>stopar-testkit</artifactId>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <plugins>
+            <!--
+              Standalone jar (target/stopar-app-VERSION-standalone.jar): `java -jar` or double-click.
+              Our own modules merged into one jar, providers registered in merged META-INF/services
+              files (the per-module files share names and would overwrite each other).
+              Contains no third-party code.
+            -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-dependency-plugin</artifactId>
+                <executions>
+                    <execution>
+                        <id>standalone-unpack</id>
+                        <phase>package</phase>
+                        <goals>
+                            <goal>unpack-dependencies</goal>
+                        </goals>
+                        <configuration>
+                            <includeScope>runtime</includeScope>
+                            <includeGroupIds>cz.nyoncode.stopar</includeGroupIds>
+                            <excludes>META-INF/MANIFEST.MF,META-INF/maven/**,META-INF/services/**</excludes>
+                            <outputDirectory>${project.build.directory}/standalone-classes</outputDirectory>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-resources-plugin</artifactId>
+                <executions>
+                    <execution>
+                        <id>standalone-app-classes</id>
+                        <phase>package</phase>
+                        <goals>
+                            <goal>copy-resources</goal>
+                        </goals>
+                        <configuration>
+                            <outputDirectory>${project.build.directory}/standalone-classes</outputDirectory>
+                            <resources>
+                                <resource>
+                                    <directory>${project.build.outputDirectory}</directory>
+                                </resource>
+                                <resource>
+                                    <directory>src/standalone/resources</directory>
+                                </resource>
+                            </resources>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-jar-plugin</artifactId>
+                <executions>
+                    <execution>
+                        <id>standalone-jar</id>
+                        <phase>package</phase>
+                        <goals>
+                            <goal>jar</goal>
+                        </goals>
+                        <configuration>
+                            <classifier>standalone</classifier>
+                            <classesDirectory>${project.build.directory}/standalone-classes</classesDirectory>
+                            <archive>
+                                <manifest>
+                                    <mainClass>cz.nyoncode.stopar.app.Main</mainClass>
+                                </manifest>
+                                <manifestEntries>
+                                    <Implementation-Title>Stopař</Implementation-Title>
+                                    <Implementation-Version>${project.version}</Implementation-Version>
+                                </manifestEntries>
+                            </archive>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+        </plugins>
+        <resources>
+            <resource>
+                <directory>src/main/resources</directory>
+                <filtering>true</filtering>
+                <includes>
+                    <include>**/version.properties</include>
+                </includes>
+            </resource>
+            <resource>
+                <directory>src/main/resources</directory>
+                <filtering>false</filtering>
+                <excludes>
+                    <exclude>**/version.properties</exclude>
+                </excludes>
+            </resource>
+        </resources>
+    </build>
+</project>
