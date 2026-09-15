@@ -109,6 +109,16 @@ public final class Extractors {
         return !".zip".equals(Texts.lower(extension)) || options.isSearchZip();
     }
 
+    /**
+     * Whether a file of this extension is going to be read through: a reader of its own claims it. A file
+     * nobody claims, or with no extension at all, is first looked at to see whether it is text, and most
+     * of those — photos, videos, programs — are not.
+     */
+    public boolean readsThrough(String extension) {
+        String key = Texts.lower(extension);
+        return !key.isEmpty() && byExtension.containsKey(key);
+    }
+
     /** Whether a failed structured read of this extension is retried with the crude scan. */
     public boolean hasBinaryFallback(String extension) {
         String key = Texts.lower(extension);

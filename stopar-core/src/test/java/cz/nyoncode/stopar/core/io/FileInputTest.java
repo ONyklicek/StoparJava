@@ -166,6 +166,46 @@ class FileInputTest {
     }
 
     @Test
+    @DisplayName("A file not read through is opened for its head only; the rest is read if asked for, in one go")
+    void fileNotReadThroughReadsItsHeadOnly() throws IOException {
+        byte[] content = numbered(3000);
+        Path file = write("fotka.jpg", content);
+
+        try (FileInput input = new FileInput(file, 4000, 200, 64)) {
+            assertEquals(3000, input.length());
+            byte[] head = new byte[64];
+            input.readFully(0, head, 0, head.length);
+            assertArrayEquals(Arrays.copyOf(content, 64), head);
+
+            Files.delete(file);
+            // Nothing past the head was read when the file was opened.
+            assertThrows(java.nio.file.NoSuchFileException.class, () -> input.readFully(100, new byte[10], 0, 10));
+        }
+
+        write("fotka.jpg", content);
+        try (FileInput input = new FileInput(file, 4000, 200, 64)) {
+            assertArrayEquals(content, everything(input));
+        }
+    }
+
+    @Test
+    @DisplayName("A big file not read through goes on in pieces after its head, and a replaced one is caught")
+    void bigFileNotReadThroughGoesOnInPieces() throws IOException {
+        byte[] content = numbered(3000);
+        Path file = write("video.mp4", content);
+
+        try (FileInput input = new FileInput(file, 1000, 200, 64)) {
+            assertArrayEquals(content, everything(input));
+        }
+        try (FileInput input = new FileInput(file, 4000, 200, 64)) {
+            Files.write(file, other(3000));
+            FileSystemException changed = assertThrows(FileSystemException.class,
+                    () -> input.readFully(500, new byte[10], 0, 10));
+            assertEquals(FileInput.CHANGED, changed.getReason());
+        }
+    }
+
+    @Test
     @DisplayName("An empty file is read as empty")
     void emptyFile() throws IOException {
         try (FileInput input = new FileInput(write("prazdny.txt", new byte[0]))) {

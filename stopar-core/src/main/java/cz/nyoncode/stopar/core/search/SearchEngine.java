@@ -320,7 +320,8 @@ public final class SearchEngine {
         String location = path.toString();
         RandomInput input;
         try {
-            input = new FileInput(path);
+            // A photo or a program is only checked for text: its first kilobytes, not the whole of it.
+            input = new FileInput(path, extractors.readsThrough(extension));
         } catch (IOException | RuntimeException e) {
             problems.error(location, describe(e));
             return;
