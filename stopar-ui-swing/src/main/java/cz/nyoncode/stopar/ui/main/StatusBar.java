@@ -21,9 +21,13 @@ import javax.swing.Timer;
 import java.awt.BorderLayout;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
+import java.awt.Font;
+import java.awt.FontMetrics;
 import java.awt.Graphics;
 import java.awt.Graphics2D;
+import java.awt.GridBagLayout;
 import java.awt.RenderingHints;
+import java.awt.font.FontRenderContext;
 import java.awt.geom.RoundRectangle2D;
 import java.util.EnumMap;
 import java.util.Map;
@@ -50,7 +54,12 @@ final class StatusBar {
         root.setBorder(BorderFactory.createEmptyBorder(8, 4, 2, 4));
         percent.setPreferredSize(new Dimension(44, 18));
 
-        JPanel left = Card.clear(new FlowLayout(FlowLayout.LEFT, 10, 0));
+        FlowLayout leftLayout = new FlowLayout(FlowLayout.LEFT, 10, 0);
+        // On the baseline, so the bar sits in the middle of the lowercase letters beside it rather than in
+        // the middle of the labels' boxes, which reads as too high.
+        leftLayout.setAlignOnBaseline(true);
+        JPanel left = Card.clear(leftLayout);
+        progress.setFont(status.getFont());
         left.add(progress);
         left.add(percent);
         left.add(status);
@@ -93,8 +102,10 @@ final class StatusBar {
         right.add(helpButton);
         right.add(switcher);
 
-        root.add(left, BorderLayout.WEST);
-        root.add(right, BorderLayout.EAST);
+        // FlowLayout puts its row at the top of the panel; the buttons make the right side the taller one,
+        // so both sides are centred on the bar's middle instead.
+        root.add(centredVertically(left), BorderLayout.WEST);
+        root.add(centredVertically(right), BorderLayout.EAST);
         markTheme(Theme.mode());
 
         // The file name is elided to what fits between the status and the buttons.
@@ -104,6 +115,12 @@ final class StatusBar {
                 elide();
             }
         });
+    }
+
+    private static JPanel centredVertically(JComponent content) {
+        JPanel holder = Card.clear(new GridBagLayout());
+        holder.add(content);
+        return holder;
     }
 
     private void addTheme(JPanel panel, ButtonGroup group, Theme.Mode mode, Icons.Glyph glyph, String tooltip,
@@ -157,7 +174,10 @@ final class StatusBar {
         errors.setVisible(count > 0);
     }
 
-    /** A four-pixel bar; indeterminate shows a moving segment. */
+    /**
+     * A four-pixel bar; indeterminate shows a moving segment. It is as tall as a line of the status text,
+     * reports that text's baseline, and centres the bar on the text's x-height.
+     */
     private static final class Progress extends JComponent {
         private static final long serialVersionUID = 1L;
 
@@ -169,8 +189,32 @@ final class StatusBar {
         });
 
         Progress() {
-            setPreferredSize(new Dimension(170, 10));
             setFont(Fonts.ui());
+        }
+
+        @Override
+        public Dimension getPreferredSize() {
+            return new Dimension(170, getFontMetrics(getFont()).getHeight());
+        }
+
+        /** Where a label of the same font and height would put its baseline. */
+        @Override
+        public int getBaseline(int width, int height) {
+            FontMetrics metrics = getFontMetrics(getFont());
+            return (height - metrics.getHeight()) / 2 + metrics.getAscent();
+        }
+
+        @Override
+        public BaselineResizeBehavior getBaselineResizeBehavior() {
+            return BaselineResizeBehavior.CENTER_OFFSET;
+        }
+
+        /** The middle of the lowercase letters: the baseline less half the height of an "x". */
+        private int barCentre() {
+            Font font = getFont();
+            FontRenderContext context = new FontRenderContext(null, true, true);
+            double xHeight = font.createGlyphVector(context, "x").getVisualBounds().getHeight();
+            return (int) Math.round(getBaseline(getWidth(), getHeight()) - xHeight / 2);
         }
 
         void set(double next) {
@@ -189,7 +233,7 @@ final class StatusBar {
             Graphics2D g2 = (Graphics2D) g.create();
             try {
                 g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-                int y = getHeight() / 2 - 2;
+                int y = barCentre() - 2;
                 int width = getWidth();
                 g2.setColor(p.border);
                 g2.fill(new RoundRectangle2D.Float(0, y, width, 4, 4, 4));
