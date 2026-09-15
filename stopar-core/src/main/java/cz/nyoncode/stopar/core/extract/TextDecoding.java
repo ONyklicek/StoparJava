@@ -4,10 +4,7 @@ import cz.nyoncode.stopar.core.annotation.Immutable;
 import cz.nyoncode.stopar.core.io.RandomInput;
 import cz.nyoncode.stopar.core.util.Charsets;
 
-import java.io.BufferedReader;
 import java.io.IOException;
-import java.io.InputStream;
-import java.io.InputStreamReader;
 import java.io.Reader;
 import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
@@ -82,11 +79,14 @@ final class TextDecoding {
         return charset;
     }
 
-    /** A reader over the whole input past the byte-order mark. Closing it leaves the input open. */
+    /**
+     * A reader over the whole input past the byte-order mark. Closing it leaves the input open. Callers
+     * read it in chunks of their own, so it is not buffered again: a 64 kB buffer per file was most of
+     * the cost of searching a folder of small text files.
+     */
     Reader open(RandomInput input) throws IOException {
-        InputStream stream = input.stream(bomLength, input.length() - bomLength);
-        return new BufferedReader(new InputStreamReader(stream, charset.newDecoder()
+        return new DecodingReader(input, bomLength, input.length(), charset.newDecoder()
                 .onMalformedInput(CodingErrorAction.REPLACE)
-                .onUnmappableCharacter(CodingErrorAction.REPLACE)), 65536);
+                .onUnmappableCharacter(CodingErrorAction.REPLACE));
     }
 }

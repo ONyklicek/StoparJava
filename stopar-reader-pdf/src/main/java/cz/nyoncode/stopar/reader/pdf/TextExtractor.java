@@ -271,10 +271,10 @@ final class TextExtractor {
             if (!vertical) {
                 double glyphWidth = font.width(code, length) * size * scale;
                 double tx = glyphWidth + spacing * scale;
-                double directionLength = Math.hypot(m[0], m[1]);
+                double directionLength = length(m[0], m[1]);
                 double dirX = directionLength > 0 ? m[0] / directionLength : 1;
                 double dirY = directionLength > 0 ? m[1] / directionLength : 0;
-                double glyphSize = Math.abs(size) * Math.hypot(m[2], m[3]) * font.sizeScale();
+                double glyphSize = Math.abs(size) * length(m[2], m[3]) * font.sizeScale();
                 // gaps are measured from where the glyph ends, not where character spacing moves the pen:
                 // producers that position words one by one also use Tc, and viewers see the gap
                 out.glyph(text, x, y, glyphWidth * m[0], glyphWidth * m[1], dirX, dirY, glyphSize);
@@ -283,10 +283,10 @@ final class TextExtractor {
             } else {
                 double glyphHeight = font.verticalAdvance(code, length) * size;
                 double ty = glyphHeight + spacing;
-                double directionLength = Math.hypot(m[2], m[3]);
+                double directionLength = length(m[2], m[3]);
                 double dirX = directionLength > 0 ? -m[2] / directionLength : 0;
                 double dirY = directionLength > 0 ? -m[3] / directionLength : -1;
-                double glyphSize = Math.abs(size) * Math.hypot(m[0], m[1]) * font.sizeScale();
+                double glyphSize = Math.abs(size) * length(m[0], m[1]) * font.sizeScale();
                 out.glyph(text, x, y, glyphHeight * m[2], glyphHeight * m[3], dirX, dirY, glyphSize);
                 tm[4] += ty * tm[2];
                 tm[5] += ty * tm[3];
@@ -534,5 +534,13 @@ final class TextExtractor {
         }
         Object value = operands.get(index);
         return value instanceof Number ? ((Number) value).doubleValue() : fallback;
+    }
+
+    /**
+     * The length of a vector. {@code Math.hypot} guards against overflow no page matrix comes near and was
+     * a tenth of reading a text-heavy PDF.
+     */
+    private static double length(double x, double y) {
+        return Math.sqrt(x * x + y * y);
     }
 }
