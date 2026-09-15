@@ -8,38 +8,52 @@ import java.nio.channels.FileChannel;
 import java.nio.file.FileSystemException;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
+import java.util.Arrays;
 
 /**
  * A file read the way Notepad++ reads one: opened, read, closed. Nothing is held open between reads,
  * so a log that is being written, rotated or deleted, or the folder around it being renamed, never
  * waits for a search to finish — however slow the query or the file.
  *
- * <p>A file up to {@link #WHOLE} bytes is read at once, before the constructor returns. A bigger one
- * is read a {@link #PIECE} at a time, each piece opening and closing the file on its own. NIO opens
- * files on Windows with read, write and delete sharing, so even the moment of reading gets in nobody's
- * way — a document open in Word is searched all the same.
+ * <p>A file up to {@link #PIECE} bytes is read at once, before the constructor returns. A bigger one
+ * is read a piece at a time, each piece opening and closing the file on its own. Pieces are large on
+ * purpose: on a network share every open and close is a round trip of its own, and 8 MB pieces make
+ * a 200 MB log 25 of them rather than 200. NIO opens files on Windows with read, write and delete
+ * sharing, so even the moment of reading gets in nobody's way — a document open in Word is searched
+ * all the same.
+ *
+ * <p>Between two pieces the file may have been replaced. Every piece is therefore read from a few
+ * bytes before where it is needed, and those bytes have to be the ones the previous piece ended with;
+ * a piece that jumps elsewhere in the file checks the start of the file instead. A log that only grew
+ * passes both; one that was truncated, rewritten or replaced is reported as changed rather than read
+ * as a mixture of two files.
  */
 @NotThreadSafe
 public final class FileInput implements RandomInput {
 
-    /** Up to this size the whole file is one read and one open. */
-    static final int WHOLE = 8 * 1024 * 1024;
+    /**
+     * Up to this size a file is one read and one open; a bigger one is read by this much. Every search
+     * thread may hold one, so a small heap gets smaller pieces.
+     */
+    static final int PIECE = (int) Math.max(1L << 20, Math.min(8L << 20, Runtime.getRuntime().maxMemory() / 64));
 
-    /** What a bigger file is read by. */
-    static final int PIECE = 1024 * 1024;
+    /** How far back a piece starts, to be compared with what is already known of the file. */
+    static final int SEAM = 64;
 
-    /** The reason a piece reports when the file turns out shorter than it was. */
+    /** The reason a piece reports when the file is no longer the one that was being read. */
     public static final String CHANGED = "changed while being read";
 
     private final Path path;
     private final long length;
     private final byte[] window;
+    /** The first bytes of the file, as they were when it was opened. */
+    private final byte[] head;
     /** File position of {@code window[0]}. */
     private long windowStart;
     private int windowLength;
 
     public FileInput(Path path) throws IOException {
-        this(path, WHOLE, PIECE);
+        this(path, PIECE, PIECE);
     }
 
     FileInput(Path path, int whole, int piece) throws IOException {
@@ -49,12 +63,13 @@ public final class FileInput implements RandomInput {
         int filled;
         try (FileChannel channel = FileChannel.open(path, StandardOpenOption.READ)) {
             size = channel.size();
-            bytes = new byte[size <= whole ? (int) size : piece];
+            bytes = new byte[size <= whole ? (int) size : Math.max(piece, SEAM + 1)];
             // Most readers start at the beginning, so the first piece comes with the open that is needed anyway.
             filled = fill(channel, 0, bytes, 0, bytes.length);
         }
         this.window = bytes;
         this.windowLength = filled;
+        this.head = Arrays.copyOf(bytes, Math.min(SEAM, filled));
         // A file that shrank between the size and the read ends where the read ended.
         this.length = size <= whole ? filled : size;
     }
@@ -72,22 +87,14 @@ public final class FileInput implements RandomInput {
         if (position >= this.length) {
             return -1;
         }
-        int wanted = (int) Math.min(length, this.length - position);
         if (position < windowStart || position >= windowStart + windowLength) {
-            if (wanted >= window.length) {
-                // Bigger than a piece: straight into the caller's buffer, no copy through the window.
-                try (FileChannel channel = reopen()) {
-                    int n = fill(channel, position, buffer, offset, wanted);
-                    return n == 0 ? -1 : n;
-                }
-            }
             load(position);
-            if (windowLength == 0) {
+            if (position >= windowStart + windowLength) {
                 return -1;
             }
         }
         int at = (int) (position - windowStart);
-        int n = Math.min(wanted, windowLength - at);
+        int n = (int) Math.min(Math.min(length, this.length - position), windowLength - at);
         System.arraycopy(window, at, buffer, offset, n);
         return n;
     }
@@ -98,29 +105,54 @@ public final class FileInput implements RandomInput {
     }
 
     private void load(long position) throws IOException {
+        long from = Math.max(0, position - SEAM);
+        // Reading on from the current window, the seam is bytes it already holds.
+        byte[] seam = windowLength > 0 && from >= windowStart && position <= windowStart + windowLength
+                ? Arrays.copyOfRange(window, (int) (from - windowStart), (int) (position - windowStart))
+                : null;
         windowLength = 0;
-        windowStart = position;
-        try (FileChannel channel = reopen()) {
-            windowLength = fill(channel, position, window, 0, (int) Math.min(window.length, length - position));
+        try (FileChannel channel = FileChannel.open(path, StandardOpenOption.READ)) {
+            if (channel.size() < length) {
+                throw changed();
+            }
+            if (seam == null && from >= head.length) {
+                // A jump elsewhere: the start of the file is what can be compared, at the cost of a small read.
+                byte[] now = new byte[head.length];
+                if (fill(channel, 0, now, 0, now.length) != now.length || !Arrays.equals(now, head)) {
+                    throw changed();
+                }
+            }
+            int n = fill(channel, from, window, 0, (int) Math.min(window.length, length - from));
+            boolean same = seam != null
+                    ? startsWith(window, n, 0, seam, 0)
+                    : startsWith(window, n, 0, head, (int) Math.min(from, head.length));
+            if (!same) {
+                throw changed();
+            }
+            windowStart = from;
+            windowLength = n;
         }
     }
 
-    /**
-     * The file again, for the next piece. A log that grew in the meantime is read as far as it reached
-     * at first; one that got shorter was replaced or truncated, and the rest of it would not be the
-     * same file, so that is said instead of passing half a file off as the whole.
-     */
-    private FileChannel reopen() throws IOException {
-        FileChannel channel = FileChannel.open(path, StandardOpenOption.READ);
-        try {
-            if (channel.size() < length) {
-                throw new FileSystemException(path.toString(), null, CHANGED);
-            }
-            return channel;
-        } catch (IOException | RuntimeException e) {
-            channel.close();
-            throw e;
+    /** Whether {@code bytes[at..]} holds {@code expected[from..]}; {@code from} past its end asks nothing. */
+    private static boolean startsWith(byte[] bytes, int filled, int at, byte[] expected, int from) {
+        int count = expected.length - from;
+        if (count <= 0) {
+            return true;
         }
+        if (filled - at < count) {
+            return false;
+        }
+        for (int i = 0; i < count; i++) {
+            if (bytes[at + i] != expected[from + i]) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private FileSystemException changed() {
+        return new FileSystemException(path.toString(), null, CHANGED);
     }
 
     private static int fill(FileChannel channel, long position, byte[] buffer, int offset, int length) throws IOException {

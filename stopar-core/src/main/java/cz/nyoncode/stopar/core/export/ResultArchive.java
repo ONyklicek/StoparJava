@@ -1,6 +1,7 @@
 package cz.nyoncode.stopar.core.export;
 
 import cz.nyoncode.stopar.core.annotation.Immutable;
+import cz.nyoncode.stopar.core.io.FileInput;
 import cz.nyoncode.stopar.core.model.FileResult;
 import cz.nyoncode.stopar.core.model.ScanError;
 import cz.nyoncode.stopar.core.search.SearchEngine;
@@ -121,7 +122,8 @@ public final class ResultArchive {
                     Path source = Paths.get(result.fullPath());
                     InputStream in;
                     try {
-                        in = Files.newInputStream(source);
+                        // Read the way the search reads: a big file is not held open while it is compressed.
+                        in = new FileInput(source).stream();
                     } catch (NoSuchFileException e) {
                         skipped.add(new ScanError(result.fullPath(), "Soubor už neexistuje."));
                         continue;

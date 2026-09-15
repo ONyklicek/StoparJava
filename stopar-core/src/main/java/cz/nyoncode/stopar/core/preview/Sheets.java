@@ -10,6 +10,7 @@ import cz.nyoncode.stopar.core.io.FileInput;
 import cz.nyoncode.stopar.core.io.RandomInput;
 import cz.nyoncode.stopar.core.model.TextBlock;
 import cz.nyoncode.stopar.core.search.SearchOptions;
+import cz.nyoncode.stopar.core.util.CancellationToken;
 import cz.nyoncode.stopar.core.util.CancelledException;
 import cz.nyoncode.stopar.core.util.FileNames;
 
@@ -66,14 +67,30 @@ public final class Sheets {
         return read(Extractors.standard(), path, blockIndex, options, radius, maxCells);
     }
 
+    /** The panel's read, which the next row can stop. */
+    public static @Nullable SheetSlice read(String path, int blockIndex, SearchOptions options, CancellationToken token) {
+        return read(Extractors.standard(), path, blockIndex, options, DEFAULT_RADIUS, NO_BUDGET, token);
+    }
+
+    public static @Nullable SheetSlice read(String path, int blockIndex, SearchOptions options, int radius, int maxCells,
+                                            CancellationToken token) {
+        return read(Extractors.standard(), path, blockIndex, options, radius, maxCells, token);
+    }
+
+    public static @Nullable SheetSlice read(Extractors extractors, String path, int blockIndex, SearchOptions options,
+                                            int radius, int maxCells) {
+        return read(extractors, path, blockIndex, options, radius, maxCells, CancellationToken.none());
+    }
+
     /**
      * Reads rows around the match. Null when the block is not a cell — a comment, a name match, a file
      * that moved — and the caller falls back to showing the passage on its own. {@code maxCells}
-     * bounds a wide window the way the character budget bounds a wide passage.
+     * bounds a wide window the way the character budget bounds a wide passage. A cancelled
+     * {@code token} stops the read at the next cell and returns null, never the rows read so far.
      */
     public static @Nullable SheetSlice read(Extractors extractors, String path, int blockIndex, SearchOptions options,
-                                            int radius, int maxCells) {
-        if (blockIndex < 0) {
+                                            int radius, int maxCells, CancellationToken token) {
+        if (blockIndex < 0 || token.isCancelled()) {
             return null;
         }
         String extension = FileNames.lowerExtension(FileNames.name(path));
@@ -83,11 +100,14 @@ public final class Sheets {
         try (RandomInput input = new FileInput(Paths.get(path))) {
             Slicer slicer = new Slicer(blockIndex, radius, maxCells);
             try {
-                extractors.extract(extension, input, ReadContext.of(options, extractors), slicer);
+                extractors.extract(extension, input, ReadContext.of(options, extractors).withToken(token), (location, text) -> {
+                    token.throwIfCancelled();
+                    slicer.accept(location, text);
+                });
             } catch (CancelledException e) {
-                // everything needed was read
+                // everything needed was read, or stopped
             }
-            return slicer.finish();
+            return token.isCancelled() ? null : slicer.finish();
         } catch (Exception | StackOverflowError e) {
             return null;
         }

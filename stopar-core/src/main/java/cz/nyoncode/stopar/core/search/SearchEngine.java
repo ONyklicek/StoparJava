@@ -7,6 +7,7 @@ import cz.nyoncode.stopar.core.extract.Extractors;
 import cz.nyoncode.stopar.core.extract.ReadContext;
 import cz.nyoncode.stopar.core.io.FileInput;
 import cz.nyoncode.stopar.core.io.RandomInput;
+import cz.nyoncode.stopar.core.io.WindowsErrors;
 import cz.nyoncode.stopar.core.model.FileResult;
 import cz.nyoncode.stopar.core.model.Locations;
 import cz.nyoncode.stopar.core.model.MatchSpan;
@@ -56,6 +57,12 @@ public final class SearchEngine {
     static final int MAX_BLOCK_CHARS = 4000;
 
     private static final boolean WINDOWS = System.getProperty("os.name", "").toLowerCase(Locale.ROOT).startsWith("windows");
+
+    /** What a file another program has open or locked is explained as. */
+    private static final String HELD = "Soubor je právě otevřený v jiném programu.";
+
+    /** The longest single file or folder name NTFS takes, in UTF-16 units. */
+    private static final int MAX_NAME = 255;
 
     private final Extractors extractors;
 
@@ -570,11 +577,28 @@ public final class SearchEngine {
                 : matcher.matches(text);
     }
 
+    /** A name no Windows file system takes, which Windows reports in its own words rather than as "too long". */
+    private static boolean hasOverlongName(@Nullable String path) {
+        if (path == null) {
+            return false;
+        }
+        for (String segment : path.split("[\\\\/]")) {
+            if (segment.length() > MAX_NAME) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /**
      * The reason in words people understand. The JDK's own messages are English and read as a fault
      * report; the one that actually happens — somebody has the file open — is said plainly instead.
      */
     public static String describe(Throwable e) {
+        // Asked first and down the causes: a reader that wraps the refusal must not hide who holds the file.
+        if (WindowsErrors.system().isHeldByAnotherProgram(e)) {
+            return HELD;
+        }
         if (e instanceof ExtractionFailedException || e instanceof QueryTooSlowException) {
             return String.valueOf(e.getMessage());
         }
@@ -588,14 +612,16 @@ public final class SearchEngine {
             return "Složka nebyla nalezena.";
         }
         if (e instanceof FileSystemException) {
-            String reason = Texts.lower(String.valueOf(((FileSystemException) e).getReason()));
+            FileSystemException failure = (FileSystemException) e;
+            String reason = Texts.lower(String.valueOf(failure.getReason()));
+            // The English texts stay for systems whose own could not be learnt.
             if (reason.contains("used by another process") || reason.contains("locked")) {
-                return "Soubor je právě otevřený v jiném programu.";
+                return HELD;
             }
-                if (reason.contains(FileInput.CHANGED)) {
+            if (reason.contains(FileInput.CHANGED)) {
                 return "Soubor se během čtení změnil.";
             }
-            if (reason.contains("too long")) {
+            if (reason.contains("too long") || hasOverlongName(failure.getFile())) {
                 return "Cesta je příliš dlouhá.";
             }
             if (reason.contains("denied")) {

@@ -79,41 +79,41 @@ class FileInputTest {
     @Test
     @DisplayName("A big file read in pieces gives the same bytes at every position, across piece boundaries")
     void bigFileReadInPiecesMatches() throws IOException {
-        byte[] content = numbered(1000);
+        byte[] content = numbered(3000);
         Path file = write("velky.log", content);
 
-        try (FileInput input = new FileInput(file, 100, 64)) {
-            assertEquals(1000, input.length());
+        try (FileInput input = new FileInput(file, 300, 200)) {
+            assertEquals(3000, input.length());
             assertArrayEquals(content, everything(input));
 
             // Backwards and across boundaries, the way a ZIP or PDF reader jumps about.
-            for (int position : new int[] {990, 0, 63, 64, 500, 127, 1}) {
+            for (int position : new int[] {2990, 0, 199, 200, 1500, 263, 1, 64, 65}) {
                 byte[] bytes = new byte[10];
                 input.readFully(position, bytes, 0, bytes.length);
                 assertArrayEquals(Arrays.copyOfRange(content, position, position + 10), bytes, "at " + position);
             }
 
-            // Bigger than a piece goes straight into the caller's buffer.
-            byte[] large = new byte[300];
+            // Bigger than a piece comes together from several.
+            byte[] large = new byte[900];
             input.readFully(333, large, 0, large.length);
-            assertArrayEquals(Arrays.copyOfRange(content, 333, 633), large);
+            assertArrayEquals(Arrays.copyOfRange(content, 333, 1233), large);
 
-            assertEquals(-1, input.read(1000, new byte[4], 0, 4));
-            assertThrows(EOFException.class, () -> input.readFully(995, new byte[10], 0, 10));
+            assertEquals(-1, input.read(3000, new byte[4], 0, 4));
+            assertThrows(EOFException.class, () -> input.readFully(2995, new byte[10], 0, 10));
         }
     }
 
     @Test
     @DisplayName("A log that grows while it is read is read as far as it reached when the search got to it")
     void growingFileIsReadToItsFirstLength() throws IOException {
-        byte[] content = numbered(500);
+        byte[] content = numbered(3000);
         Path file = write("roste.log", content);
 
-        try (FileInput input = new FileInput(file, 100, 64)) {
+        try (FileInput input = new FileInput(file, 300, 200)) {
             try (OutputStream out = Files.newOutputStream(file, StandardOpenOption.APPEND)) {
                 out.write(numbered(200));
             }
-            assertEquals(500, input.length());
+            assertEquals(3000, input.length());
             assertArrayEquals(content, everything(input));
         }
     }
@@ -121,12 +121,46 @@ class FileInputTest {
     @Test
     @DisplayName("A big file that gets shorter mid-read is reported as changed, not passed off as whole")
     void shrunkFileIsReportedAsChanged() throws IOException {
-        Path file = write("zkraceny.log", numbered(500));
+        Path file = write("zkraceny.log", numbered(3000));
 
-        try (FileInput input = new FileInput(file, 100, 64)) {
+        try (FileInput input = new FileInput(file, 300, 200)) {
             Files.write(file, numbered(80));
             FileSystemException changed = assertThrows(FileSystemException.class,
                     () -> input.readFully(300, new byte[10], 0, 10));
+            assertEquals(FileInput.CHANGED, changed.getReason());
+        }
+    }
+
+    /** Another file under the same name, as big or bigger: what a rotation that recreates the log leaves. */
+    private static byte[] other(int size) {
+        byte[] bytes = new byte[size];
+        for (int i = 0; i < size; i++) {
+            bytes[i] = (byte) (i * 17 + 3);
+        }
+        return bytes;
+    }
+
+    @Test
+    @DisplayName("A file replaced by a bigger one is caught where reading goes on from the last piece")
+    void replacedFileIsCaughtAtTheSeam() throws IOException {
+        Path file = write("rotace.log", numbered(3000));
+
+        try (FileInput input = new FileInput(file, 300, 200)) {
+            Files.write(file, other(5000));
+            FileSystemException changed = assertThrows(FileSystemException.class, () -> everything(input));
+            assertEquals(FileInput.CHANGED, changed.getReason());
+        }
+    }
+
+    @Test
+    @DisplayName("A file replaced by a bigger one is caught by its first bytes when reading jumps elsewhere")
+    void replacedFileIsCaughtByItsHead() throws IOException {
+        Path file = write("rotace.log", numbered(3000));
+
+        try (FileInput input = new FileInput(file, 300, 200)) {
+            Files.write(file, other(5000));
+            FileSystemException changed = assertThrows(FileSystemException.class,
+                    () -> input.readFully(2000, new byte[10], 0, 10));
             assertEquals(FileInput.CHANGED, changed.getReason());
         }
     }
@@ -146,10 +180,10 @@ class FileInputTest {
     @EnabledOnOs(OS.WINDOWS)
     @DisplayName("Mid-read, a log can be deleted and created again under the same name")
     void logCanBeRotatedMidRead() throws IOException {
-        Path file = write("aplikace.log", numbered(500));
+        Path file = write("aplikace.log", numbered(3000));
 
-        try (FileInput input = new FileInput(file, 100, 64)) {
-            input.readFully(100, new byte[10], 0, 10);
+        try (FileInput input = new FileInput(file, 300, 200)) {
+            input.readFully(500, new byte[10], 0, 10);
 
             Files.move(file, temp.resolve("aplikace.1.log"));
             Files.write(file, numbered(10));
@@ -164,10 +198,10 @@ class FileInputTest {
     @DisplayName("Mid-read, a log can be written to and the folder around it renamed")
     void nothingIsHeldBetweenPieces() throws IOException {
         Path folder = Files.createDirectory(temp.resolve("logy"));
-        Path file = Files.write(folder.resolve("aplikace.log"), numbered(500));
+        Path file = Files.write(folder.resolve("aplikace.log"), numbered(3000));
 
-        try (FileInput input = new FileInput(file, 100, 64)) {
-            input.readFully(100, new byte[10], 0, 10);
+        try (FileInput input = new FileInput(file, 300, 200)) {
+            input.readFully(500, new byte[10], 0, 10);
 
             try (OutputStream out = Files.newOutputStream(file, StandardOpenOption.APPEND)) {
                 out.write(numbered(10));
