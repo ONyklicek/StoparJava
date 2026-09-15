@@ -3,6 +3,7 @@ package cz.nyoncode.stopar.app;
 import cz.nyoncode.stopar.core.annotation.Nullable;
 import cz.nyoncode.stopar.core.extract.Extractors;
 import cz.nyoncode.stopar.core.settings.AppSettings;
+import cz.nyoncode.stopar.core.util.CancellationToken;
 import cz.nyoncode.stopar.ui.dialog.SplashWindow;
 import cz.nyoncode.stopar.ui.main.MainWindow;
 import cz.nyoncode.stopar.ui.theme.Theme;
@@ -39,6 +40,9 @@ public final class Main {
 
     private static void start() {
         SplashWindow splash = SplashWindow.open();
+        // Compiling what the search runs starts with the splash and goes on while the query is typed.
+        CancellationToken warmup = new CancellationToken();
+        Warmup.start(warmup);
         Thread startup = new Thread(() -> {
             AppSettings settings;
             try {
@@ -57,6 +61,7 @@ public final class Main {
                 Theme.apply(Theme.Mode.fromSetting(loaded.getTheme()));
                 splash.step("Otevírám okno…", 100);
                 MainWindow window = new MainWindow(loaded);
+                window.onSearchStarting(warmup::cancel);
                 installFailureHandler(window);
                 window.setVisible(true);
                 splash.close();

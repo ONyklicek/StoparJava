@@ -122,6 +122,8 @@ public final class MainWindow extends JFrame {
     private volatile transient ScanProgress progress = new ScanProgress(ScanPhase.ENUMERATING, 0, 0, "");
     private final Timer drain;
     private transient @Nullable CancellationToken cancellation;
+    /** Told when a search starts, so work started ahead of it (warming up at start-up) makes way. */
+    private transient @Nullable Runnable searchStarting;
     private transient List<String> lastRoots = new ArrayList<>();
     private long totalHits;
 
@@ -543,6 +545,10 @@ public final class MainWindow extends JFrame {
         preview.show(null, 0, 0);
         updateCaption();
 
+        Runnable starting = searchStarting;
+        if (starting != null) {
+            starting.run();
+        }
         form.setSearching(true);
         progress = new ScanProgress(ScanPhase.ENUMERATING, 0, 0, "");
         status.setProgress(-1);
@@ -964,6 +970,11 @@ public final class MainWindow extends JFrame {
     }
 
     /** Something went wrong that nothing else caught: listed with the unread files and said in a notice. */
+    /** What to run, on the event thread, whenever a search is about to start. */
+    public void onSearchStarting(Runnable action) {
+        searchStarting = action;
+    }
+
     public void showFailure(Throwable failure) {
         String message = failure.getMessage() == null ? failure.getClass().getSimpleName() : failure.getMessage();
         errors.addElement(new ScanError("Aplikace", message));
