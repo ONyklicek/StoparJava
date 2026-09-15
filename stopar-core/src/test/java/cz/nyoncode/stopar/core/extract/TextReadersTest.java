@@ -528,4 +528,62 @@ class TextReadersTest {
         }
         return sb.toString();
     }
+
+    @Test
+    @DisplayName("UTF-8 is recognised on the bytes exactly as the JDK's strict decoder recognises it")
+    void utf8CheckAgreesWithTheStrictDecoder() {
+        java.util.Random random = new java.util.Random(4471);
+        // Leads and continuations at the edges of every rule: overlong, surrogate, beyond U+10FFFF, cut off.
+        int[] interesting = {0x00, 0x7F, 0x80, 0x8F, 0x90, 0x9F, 0xA0, 0xBF, 0xC0, 0xC1, 0xC2, 0xDF, 0xE0, 0xE1,
+                0xEC, 0xED, 0xEE, 0xEF, 0xF0, 0xF1, 0xF3, 0xF4, 0xF5, 0xFF, 0x41};
+        int checked = 0;
+        for (int a : interesting) {
+            for (int b : interesting) {
+                for (int c : interesting) {
+                    for (int d : interesting) {
+                        byte[] bytes = {(byte) a, (byte) b, (byte) c, (byte) d};
+                        for (int length = 1; length <= 4; length++) {
+                            assertUtf8CheckAgrees(bytes, length);
+                            checked++;
+                        }
+                    }
+                }
+            }
+        }
+        for (int round = 0; round < 20000; round++) {
+            byte[] bytes;
+            if (round % 2 == 0) {
+                bytes = new byte[random.nextInt(40)];
+                random.nextBytes(bytes);
+            } else {
+                StringBuilder text = new StringBuilder();
+                for (int i = random.nextInt(20); i > 0; i--) {
+                    text.appendCodePoint(random.nextInt(4) == 0 ? 0x10000 + random.nextInt(0xFFFF) : random.nextInt(0xD7FF));
+                }
+                bytes = text.toString().getBytes(StandardCharsets.UTF_8);
+                if (bytes.length > 0 && random.nextBoolean()) {
+                    bytes[random.nextInt(bytes.length)] = (byte) random.nextInt(256);
+                }
+            }
+            assertUtf8CheckAgrees(bytes, bytes.length);
+            checked++;
+        }
+        assertTrue(checked > 400_000);
+    }
+
+    private static void assertUtf8CheckAgrees(byte[] bytes, int length) {
+        boolean decodes;
+        try {
+            StandardCharsets.UTF_8.newDecoder()
+                    .onMalformedInput(java.nio.charset.CodingErrorAction.REPORT)
+                    .onUnmappableCharacter(java.nio.charset.CodingErrorAction.REPORT)
+                    .decode(java.nio.ByteBuffer.wrap(bytes, 0, length));
+            decodes = true;
+        } catch (java.nio.charset.CharacterCodingException e) {
+            decodes = false;
+        }
+        if (decodes != TextDecoding.isUtf8(bytes, length)) {
+            assertEquals(decodes, TextDecoding.isUtf8(bytes, length), Arrays.toString(Arrays.copyOf(bytes, length)));
+        }
+    }
 }

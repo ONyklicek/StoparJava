@@ -27,7 +27,6 @@ import java.util.concurrent.LinkedBlockingDeque;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BiConsumer;
-import java.util.concurrent.locks.LockSupport;
 import java.util.function.Consumer;
 import java.util.regex.Pattern;
 
@@ -62,9 +61,12 @@ final class FolderWalk {
 
     private static final long POLL_MILLIS = 20;
 
-    /** Waiting for a file or for room: short at first, so the hand-over is quick, then backing off. */
-    private static final long MIN_PAUSE_NANOS = TimeUnit.MICROSECONDS.toNanos(100);
-    private static final long MAX_PAUSE_NANOS = TimeUnit.MILLISECONDS.toNanos(10);
+    /**
+     * The longest a search thread or a walker waits before looking again, in case a wake-up is missed.
+     * Both are woken as soon as there is something to do: sleeping in short pauses instead lasts at least
+     * a timer tick on Windows, up to 15.6 ms, however short the pause asked for.
+     */
+    private static final long WAIT_MILLIS = 50;
 
     private static final boolean WINDOWS = System.getProperty("os.name", "").toLowerCase(Locale.ROOT).startsWith("windows");
 
@@ -97,6 +99,8 @@ final class FolderWalk {
     private final ConcurrentLinkedQueue<Found> files = new ConcurrentLinkedQueue<>();
     /** The size of {@link #files}, which that queue cannot tell cheaply. */
     private final AtomicInteger waiting = new AtomicInteger();
+    /** Search threads wait on it for files and walkers for room; whoever changes either wakes them. */
+    private final Object handover = new Object();
     private final AtomicInteger discovered = new AtomicInteger();
     private final List<Thread> walkers = new ArrayList<>();
     /** Every folder listed and every file found handed over. */
@@ -157,7 +161,6 @@ final class FolderWalk {
 
     /** The next file, waiting for the walk if need be; null once the walk is over and every file taken, or on cancel. */
     @Nullable Found next() {
-        long pause = MIN_PAUSE_NANOS;
         while (true) {
             if (token.isCancelled()) {
                 return null;
@@ -166,14 +169,21 @@ final class FolderWalk {
             boolean finished = over;
             Found found = files.poll();
             if (found != null) {
-                waiting.decrementAndGet();
+                // Dropping below the limit is the moment a walker waiting for room can go on.
+                if (waiting.decrementAndGet() == waitingLimit - 1) {
+                    wake();
+                }
                 return found;
             }
             if (finished) {
                 return null;
             }
-            LockSupport.parkNanos(pause);
-            pause = Math.min(MAX_PAUSE_NANOS, pause * 2);
+            synchronized (handover) {
+                // Checked under the lock the walkers wake it with, so a folder handed over in between is not missed.
+                if (files.isEmpty() && !over) {
+                    waitForChange();
+                }
+            }
         }
     }
 
@@ -183,6 +193,7 @@ final class FolderWalk {
      */
     void close() throws InterruptedException {
         stopped = true;
+        wake();
         for (Thread walker : walkers) {
             walker.join();
         }
@@ -212,6 +223,7 @@ final class FolderWalk {
                     // None queued and none being listed: every folder's files have been handed over.
                     if (unfinished.get() == 0) {
                         over = true;
+                        wake();
                         return;
                     }
                     continue;
@@ -281,21 +293,39 @@ final class FolderWalk {
             }
         }
         if (!found.isEmpty()) {
-            long pause = MIN_PAUSE_NANOS;
-            while (waiting.get() >= waitingLimit) {
-                token.throwIfCancelled();
-                if (stopped) {
-                    throw new CancelledException();
+            synchronized (handover) {
+                while (waiting.get() >= waitingLimit) {
+                    token.throwIfCancelled();
+                    if (stopped) {
+                        throw new CancelledException();
+                    }
+                    waitForChange();
                 }
-                LockSupport.parkNanos(pause);
-                pause = Math.min(MAX_PAUSE_NANOS, pause * 2);
             }
             // Counted in first: a search thread that takes one must never see the count below zero.
             waiting.addAndGet(found.size());
             files.addAll(found);
             discovered.addAndGet(found.size());
+            wake();
         }
         folderDone.accept(folder.toString());
+    }
+
+    /** Wakes every thread waiting for files or for room. */
+    private void wake() {
+        synchronized (handover) {
+            handover.notifyAll();
+        }
+    }
+
+    /** Waits on {@link #handover}, which the caller holds, until woken or {@link #WAIT_MILLIS} pass. */
+    private void waitForChange() {
+        try {
+            handover.wait(WAIT_MILLIS);
+        } catch (InterruptedException e) {
+            token.cancel();
+            Thread.currentThread().interrupt();
+        }
     }
 
     private void sort(Path entry, BasicFileAttributes attributes, List<Found> found, List<Path> subfolders) {

@@ -82,8 +82,11 @@ Soubory čekají v `ConcurrentLinkedQueue`, počet drží `AtomicInteger waiting
 * Vlákno procházení předá **celou složku najednou** (`addAll`), jakmile čeká méně než `WAITING`
   (10 000) souborů. Jinak počká (`parkNanos` od 100 µs, zdvojnásobuje se až na 10 ms). Paměť je tak
   nejvýš zhruba `WAITING` plus jedna složka na vlákno, ať je strom jakkoli velký.
-* Vlákno hledání bere soubory po jednom (`next`). Když je fronta prázdná a procházení neskončilo, čeká
-  stejně. `next` vrací `null`, když je procházení u konce a fronta prázdná, nebo po zrušení. Příznak
+* Vlákno hledání bere soubory po jednom (`next`). Když je fronta prázdná a procházení neskončilo, čeká.
+  Obě strany se **budí signálem** (`handover.notifyAll`): vlákno hledání, jakmile přibude složka souborů
+  nebo procházení skončí, vlákno procházení, jakmile počet čekajících klesne pod limit. Pro jistotu se
+  obě podívají nejpozději po 50 ms. Krátké pauzy (`parkNanos`) se nepoužívají: na Windows trvá i ta
+  nejkratší nejméně jeden tik časovače, až 15,6 ms. `next` vrací `null`, když je procházení u konce a fronta prázdná, nebo po zrušení. Příznak
   `over` se čte **před** vybráním fronty, aby se nepřehlédl soubor přidaný na poslední chvíli.
 
 Fronta bez zámku byla v měření proti `ArrayBlockingQueue` o něco rychlejší (medián 4,7 s proti 4,9 s),
@@ -118,8 +121,12 @@ většina času, proto má zkratky; `FastPathsTest` je všechny porovnává s dl
 Dotaz bez regulárního výrazu, bez zástupných znaků a bez znaků mimo BMP se hledá přímo:
 
 * s ohledem na velikost písmen `String.indexOf`,
-* bez ohledu na ni po znacích testem `q == c || q == toLowerCase(toUpperCase(c))`, kde `q` je znak
-  dotazu už převedený stejně. Přesně tak porovnávají uzly `SliceU` a `SingleU` v `java.util.regex.Pattern`
+* bez ohledu na ni skokem mezi kandidáty na první znak. Pro první znak dotazu se jednou spočítají
+  všechny znaky, které mu bez ohledu na velikost odpovídají (pro `k` jsou to `k`, `K` a znak Kelvin
+  U+212A), a mezi jejich výskyty se skáče přes `String.indexOf(char)`, který Java zpracovává po celých
+  slovech paměti. Každý kandidát si drží vlastní další pozici, takže se žádný úsek textu neprochází
+  dvakrát. Kandidátů nad čtyři (vzácné) je zpět po znacích. Porovnání znaků je v obou případech
+  `q == c || q == toLowerCase(toUpperCase(c))`, kde `q` je znak dotazu už převedený stejně. Přesně tak porovnávají uzly `SliceU` a `SingleU` v `java.util.regex.Pattern`
   (ověřeno ve zdrojích JDK), takže pozice nálezů jsou stejné jako přes `Pattern` s
   `CASE_INSENSITIVE | UNICODE_CASE`.
 
@@ -133,6 +140,13 @@ text obsahuje.
   ostatní znaky. Výstup jde do `char[]`, ne po znacích do `StringBuilder`.
 * `Folding.foldedText` převede jen text bez mapy. U prostého textu se mapa pozic staví až pro blok,
   ve kterém se něco našlo — tedy skoro nikdy.
+
+### Kódování textu
+
+Jestli je začátek souboru platné UTF-8, se pozná přímo z bajtů (`TextDecoding.isUtf8`) podle pravidel
+přísného dekodéru JDK: žádné delší zápisy, než je potřeba, žádné surrogate znaky, nic nad U+10FFFF
+a žádná sekvence useknutá koncem. Dřív se 64 kB dekódovalo do znaků, jen aby se zjistilo, že to jde,
+a byla to asi pětina času hledání ve složce malých textových souborů.
 
 ### PDF
 
@@ -245,6 +259,13 @@ Podíl jednotlivých částí:
 
 U obsahu rozhodují otevření a čtení souborů (2 cesty po síti na soubor), počet vláken procházení tam
 nehraje roli. Lokálně se čas obsahu mezi běhy liší až o 30 %, menší rozdíly v tabulkách jsou šum.
+
+### Nastavení JVM
+
+Spouštěče (`run.cmd`, `run.sh`, přenosné `Stopar.cmd` a `Stopar.sh`) předávají `-XX:+UseParallelGC`.
+Java 8 tento sběr paměti používá sama, novější Java má ve výchozím stavu G1, který hledání stojí
+5–20 % navíc. Při dvojkliku na JAR se parametr neuplatní. Zkoušený `-XX:TieredStopAtLevel=1` (jen rychlý
+kompilátor) je zamítnutý: PDF zpomalil z 2,5 s na 6,3 s.
 
 ### Jak se měřilo
 

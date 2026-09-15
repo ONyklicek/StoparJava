@@ -12,4 +12,6 @@ if [ -z "$APP_JAR" ]; then
   ./mvnw -B -q -DskipTests package
   APP_JAR=$(find_jar)
 fi
-exec java -Dfile.encoding=UTF-8 -jar "$APP_JAR" "$@"
+# The parallel collector is what Java 8 already uses; newer Java defaults to G1, which costs a search
+# 5-20 % more. Every Java from 8 on knows the option.
+exec java -XX:+UseParallelGC -Dfile.encoding=UTF-8 -jar "$APP_JAR" "$@"
