@@ -13,6 +13,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -23,6 +25,13 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 class ConventionsTest {
 
     private static final Path SOURCES = Paths.get("src", "main", "java");
+
+    /**
+     * Ways of opening a file that keep it open while it is searched, or that do not share deleting on
+     * Windows. What the search reads goes through {@code FileInput}, which holds nothing between reads.
+     */
+    private static final Pattern HOLDS_A_FILE = Pattern.compile(
+            "new\\s+(?:[\\w.]+\\.)?(FileInputStream|FileReader|RandomAccessFile|ZipFile|JarFile)\\s*\\(|FileChannel\\.open\\s*\\(");
 
     /** Every folder that holds at least one class. */
     private static Set<Path> packages() throws IOException {
@@ -55,5 +64,26 @@ class ConventionsTest {
             }
         }
         assertEquals(Lists.of(), missing);
+    }
+
+    @Test
+    @DisplayName("Files are opened for reading only through FileInput")
+    void filesAreOpenedOnlyThroughFileInput() throws IOException {
+        List<String> violations = new ArrayList<>();
+        try (Stream<Path> walk = Files.walk(SOURCES)) {
+            for (Path source : walk.filter(p -> p.toString().endsWith(".java")).sorted().collect(Collectors.toList())) {
+                if (source.getFileName().toString().equals("FileInput.java")) {
+                    continue;
+                }
+                List<String> lines = Files.readAllLines(source, StandardCharsets.UTF_8);
+                for (int i = 0; i < lines.size(); i++) {
+                    Matcher matcher = HOLDS_A_FILE.matcher(lines.get(i));
+                    if (matcher.find()) {
+                        violations.add(SOURCES.relativize(source) + ":" + (i + 1) + ": " + matcher.group());
+                    }
+                }
+            }
+        }
+        assertEquals(Lists.of(), violations);
     }
 }

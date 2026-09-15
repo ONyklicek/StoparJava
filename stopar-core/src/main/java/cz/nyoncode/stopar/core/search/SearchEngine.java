@@ -592,6 +592,9 @@ public final class SearchEngine {
             if (reason.contains("used by another process") || reason.contains("locked")) {
                 return "Soubor je právě otevřený v jiném programu.";
             }
+                if (reason.contains(FileInput.CHANGED)) {
+                return "Soubor se během čtení změnil.";
+            }
             if (reason.contains("too long")) {
                 return "Cesta je příliš dlouhá.";
             }
