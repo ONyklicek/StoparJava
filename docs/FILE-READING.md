@@ -34,8 +34,30 @@ mazání nepovolují, proto se nepoužívají (hlídá `ConventionsTest`, viz n�
 
 ### Malý soubor: jedno otevření
 
-Soubor do `PIECE` bajtů se přečte celý už v konstruktoru a kanál se zavře dřív, než začne extrakce.
-Pokud se soubor mezi zjištěním velikosti a čtením zkrátil, délka je to, co se opravdu přečetlo.
+Soubor do `PIECE` bajtů, který se bude číst celý, se přečte celý už v konstruktoru a kanál se zavře
+dřív, než začne extrakce. Pokud se soubor mezi zjištěním velikosti a čtením zkrátil, délka je to, co se
+opravdu přečetlo.
+
+### Soubor, který se nečte celý: jen začátek
+
+`new FileInput(path, readThrough)`. `SearchEngine` předává `Extractors.readsThrough(přípona)`: pravda
+jen pro neprázdnou příponu, kterou si nárokuje čtečka (docx, pdf, zip, txt…). Soubory bez čtečky
+(fotky, videa, programy, CAD) i soubory bez přípony jde `TextReaders.textIfNotBinary`, který se podívá
+na prvních 8 kB, jestli jde o text; u většiny z nich tím čtení končí.
+
+Takový soubor přečte konstruktor jen do `HEAD` = 64 kB (stačí na zkoušku binárnosti i na odhad
+kódování, který čte 64 kB). Chce-li čtečka víc, zbytek se načte až tehdy: do `PIECE` celý jedním
+otevřením, větší po kusech jako obvykle. `FileInput(path)` bez parametru čte celý (náhled, export).
+
+**Proč:** první verze nového `FileInput` četla každý soubor do 8 MB celý hned. Verze 0.1.0 četla
+z binárního souboru asi 8 kB, nová až 8 MB. Výchozí režim hledá v názvech i obsahu, takže to zasáhlo
+každou složku s fotkami nebo programy. 600 binárních souborů (1–6 MB, celkem 2 GB):
+
+| | 0.1.0 | celý soubor hned | jen začátek (současné) |
+| --- | --- | --- | --- |
+| přečteno | 4 MB | 2 073 MB | 37 MB |
+| lokální SSD, soubory v mezipaměti | 19 ms | 537 ms | 34 ms |
+| simulovaný SMB, 1 ms na cestu, jedno sdílené spojení 1 Gbit/s | 2 257 ms | 19 644 ms | 418 ms |
 
 ### Velký soubor: kusy
 
@@ -82,6 +104,22 @@ Hledání v obsahu, řetězec, který v souborech není (čte se všechno). Lok�
 Čas je u všech tří variant stejný v rámci šumu; na lokálním disku rozhoduje procesor (výraz, rozbor
 formátů). Rozdíl v počtu přístupů se projeví na síťovém disku. Čtečky ZIP a PDF čtou soubor převážně
 popořadě, kusy se tedy nenačítají opakovaně.
+
+## Dekódování textu
+
+Textové soubory, zdrojové kódy, HTML a e-maily čte `TextReaders` přes `TextDecoding` a
+`DecodingReader`.
+
+* **Buffery podle souboru.** Dřív si každý soubor alokoval pole 16 384 znaků a `BufferedReader`
+  s 65 536 znaky, i když měl 40 bajtů. Nulování těchto polí bylo přes 70 % času hledání ve složce
+  malých textů. Teď má blok znaků velikost podle souboru (16 až 16 384) a `BufferedReader` odpadl.
+* **`DecodingReader`** místo `InputStreamReader`: `CharsetDecoder` přímo nad `RandomInput`, bajtový
+  buffer ne větší než soubor (16 až 8 192), bez zámku při každém čtení. Po `flush` vrací konec; druhou
+  polovinu dvojice surrogate znaků podrží, když se čte po jednom znaku. Chyby kódování nahrazuje
+  znakem U+FFFD jako dřív.
+* **Řádky po úsecích.** Řádek, který skončí v bloku, kde začal, je `new String(blok, od, délka)`;
+  přes `StringBuilder` jde jen řádek přes hranici bloků. CR, LF, CRLF rozdělené mezi bloky a strop
+  64 000 znaků na řádek se chovají stejně jako dřív (`TextReadersTest` porovnává s původním algoritmem).
 
 ## Zamčený soubor v jakémkoli jazyce Windows
 
@@ -130,6 +168,8 @@ přeskočených souborů to uvede.
 | test | co ověřuje |
 | --- | --- |
 | `FileInputTest` | celé načtení malého souboru, kusy přes hranice a na přeskáčku, rostoucí log, zkrácený soubor, soubor nahrazený větším (šev i začátek) |
+| `FileInputTest` | soubor, který se nečte celý: po otevření se smaže a čtení za začátkem selže, tedy dál se nic nečetlo; zbytek se načte správně; nahrazení mezi začátkem a zbytkem se pozná |
+| `TextReadersTest` | dělení na řádky po úsecích proti původnímu algoritmu; `DecodingReader` proti `InputStreamReader` pro UTF-8, CP1250, UTF-16 a poškozená data |
 | `FileInputTest` (jen Windows) | uprostřed čtení jde log přejmenovat, smazat a vytvořit znovu, zapisovat do něj a přejmenovat složku |
 | `WindowsErrorsTest` | české texty, zabalené příčiny, žádné falešné poplachy, dlouhý název |
 | `WindowsErrorsTest` (jen Windows) | skutečná sharing violation a skutečně zamčený soubor během hledání |

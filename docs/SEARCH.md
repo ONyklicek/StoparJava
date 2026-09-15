@@ -105,6 +105,78 @@ obě strany u další složky, souboru nebo bloku.
   složce líně, takže log, do kterého server píše, může mít ve výpisu mnohem menší velikost.
 * V tabulce výsledků se u takového logu může ukázat starší velikost; obsah se čte vždy skutečný.
 * Pořadí výsledků odpovídá tomu, jak je vlákna dokončí; tabulka si je řadí sama.
+* Soubor se otvírá přes `new FileInput(path, extractors.readsThrough(přípona))`: soubor bez vlastní
+  čtečky se čte jen od začátku (viz [FILE-READING.md](FILE-READING.md)).
+
+## Hledání výrazu
+
+`ExpressionMatcher` hledá v každém bloku (řádek, odstavec, buňka, strana). U velkých dokumentů je to
+většina času, proto má zkratky; `FastPathsTest` je všechny porovnává s dlouhou cestou.
+
+### Prostý text bez regulárního výrazu
+
+Dotaz bez regulárního výrazu, bez zástupných znaků a bez znaků mimo BMP se hledá přímo:
+
+* s ohledem na velikost písmen `String.indexOf`,
+* bez ohledu na ni po znacích testem `q == c || q == toLowerCase(toUpperCase(c))`, kde `q` je znak
+  dotazu už převedený stejně. Přesně tak porovnávají uzly `SliceU` a `SingleU` v `java.util.regex.Pattern`
+  (ověřeno ve zdrojích JDK), takže pozice nálezů jsou stejné jako přes `Pattern` s
+  `CASE_INSENSITIVE | UNICODE_CASE`.
+
+Hledání „celé slovo“ výraz dál používá kvůli hranicím slov, ale spustí ho jen na bloku, který hledaný
+text obsahuje.
+
+### Odstranění diakritiky (`Folding`)
+
+* Řetězec jen z ASCII se vrací beze změny a mapa pozic je identita (žádné `int[]`).
+* Písmena pod U+0250 (latinka včetně češtiny) jdou z předpočítané tabulky; `Normalizer` se volá jen pro
+  ostatní znaky. Výstup jde do `char[]`, ne po znacích do `StringBuilder`.
+* `Folding.foldedText` převede jen text bez mapy. U prostého textu se mapa pozic staví až pro blok,
+  ve kterém se něco našlo — tedy skoro nikdy.
+
+### PDF
+
+* Kontrola zdvojeně vykreslených znaků porovnávala každý znak s 32 posledními. Leží-li znak aspoň
+  o toleranci vpravo od nejpravějšího z nich, duplikát to být nemůže; text psaný zleva doprava se tak
+  vyřeší jedním porovnáním. Maximum se drží přesně a přepočítá se, jen když z okna vypadne.
+* `Math.hypot` (přes `StrictMath`) je nahrazené `sqrt(x*x + y*y)`; matice stránky se přetečení ani
+  neblíží.
+
+## Zahřátí při startu
+
+Stopař se většinou spustí na jedno hledání a zavře, takže každé hledání by běželo na kódu, který JIT
+ještě nezkompiloval. První hledání v čerstvé JVM bylo 3–4× pomalejší než zahřáté (3 000 smíšených
+dokumentů 2,9 s proti 0,87 s).
+
+`Warmup` (modul `stopar-app`):
+
+* spustí se hned po otevření úvodní obrazovky ve vlastním vlákně s `MIN_PRIORITY`; úvodní obrazovka ani
+  okno na něj nečekají,
+* nejvýš 2 s čte v paměti 12 malých vzorových dokumentů (txt, html, eml, rtf, docx, xlsx, pptx, odt,
+  doc, xls, pdf, zip) a střídá pět hledání: prostý text s diakritikou i bez ní, velikost písmen,
+  zástupný znak, regulární výraz, celé slovo,
+* skončí po 2 s, nebo jakmile začne hledání (`MainWindow.onSearchStarting` → `CancellationToken`);
+  zastavení se kontroluje u každého bloku,
+* běží v jednom vlákně: se čtyřmi vlákny bylo první hledání pomalejší, protože soupeří s vlákny
+  kompilátoru JIT.
+
+Vzorové dokumenty jsou v `stopar-app/src/main/resources/cz/nyoncode/stopar/app/warmup/` (148 kB,
+v JARu asi 63 kB, `.gitattributes` je chrání před převodem konců řádků). Vytváří je
+`WarmupSamples` z testkitu (v testovacích zdrojích, testkit za běhu k dispozici není); `WarmupTest`
+hlídá, že se shodují bajt po bajtu.
+
+První hledání v čerstvé JVM, medián ze 3 spuštění, podle toho, kdy po startu uživatel klikne na Hledat:
+
+| sada | bez zahřívání | po 3 s | po 0,5 s | ihned |
+| --- | --- | --- | --- | --- |
+| 3 000 smíšených | 3,1 s | 0,93 s | 1,9 s | 3,0 s |
+| 1 500 docx + 1 500 xlsx | 3,3 s | 1,7 s | 2,4 s | 3,1 s |
+| 2 PDF 160 MB | 2,7 s | 2,4 s | 3,4 s | 2,9 s |
+| 4 logy 256 MB | 0,75 s | 0,73 s | 0,84 s | 0,89 s |
+
+Hledání spuštěné do půl sekundy po startu může být u PDF a logů o 0,1–0,6 s pomalejší: kompilátor ještě
+dokončuje, co zadalo zahřívání. Čekat na zahřátí na úvodní obrazovce se neosvědčilo — okno by se
+otevřelo o 1–2 s později a u PDF a logů by to stálo víc, než ušetří.
 
 ## Průběh
 
@@ -121,6 +193,23 @@ stav vyzvedává časovačem, takže počet událostí nevadí. Čísla se píš
 v české lokalizaci).
 
 ## Změřeno
+
+### Proti verzi 0.1.0
+
+Hledání v obsahu, řetězec, který v souborech není (čte se všechno); lokální SSD. „První hledání“ je
+v čerstvé JVM bez zahřívání, „zahřáté“ je medián kol po zahřátí.
+
+| sada | první hledání 0.1.0 → teď | zahřáté 0.1.0 → teď |
+| --- | --- | --- |
+| 200 000 malých textů | 5,9 → 3,8 s | 5,3 → 3,6 s |
+| 4 logy po 64 MB | 1,5 → 0,62 s | 1,23 → 0,44 s |
+| 1 500 docx + 1 500 xlsx | 3,5 → 2,8 s | 1,87 → 1,26 s |
+| 2 PDF po 80 MB | 3,4 → 2,3 s | 2,9 → 2,0 s |
+| 3 000 smíšených | 2,0 → 1,85 s | 0,54 → 0,33 s |
+| 3 ZIP po 73 MB | 1,25 → 0,85 s | 0,94 → 0,50 s |
+| 600 binárních souborů, 2 GB, názvy i obsah | 19 → 34 ms (SSD), 2,3 → 0,42 s (simulovaný SMB, sdílené 1 Gbit/s) | |
+
+### `FolderWalk`
 
 Srovnání verze před `FolderWalk` a po něm. Každá hodnota je rozsah ze 4 střídaných běhů, dotaz
 `zakazka`, 1 % souborů odpovídá.
@@ -163,6 +252,9 @@ nehraje roli. Lokálně se čas obsahu mezi běhy liší až o 30 %, menší roz
   `zakazka-N.txt` s textem „zakazka 4471“.
 * Samostatné JVM pro každou variantu, `-Xmx4g`, jedno zahřívací kolo. Paměť jako špička obsazení haldy
   (`MemoryPoolMXBean`) a zkouška s malým `-Xmx`.
+* Binární soubory: náhodná data s příponami jpg, png, mp4, exe, dll, dwg. Simulace sítě navíc zdržuje
+  čtení podle přenesených bajtů na **jednom sdíleném** spojení 1 Gbit/s; první verze simulace dávala
+  každému vláknu vlastní šířku pásma a regresi s celým čtením binárních souborů neukázala.
 * **Síťový disk je simulace**, ne SMB. Náhradní `FileSystemProvider`
   (`-Djava.nio.file.spi.DefaultFileSystemProvider`) obaluje výchozí souborový systém a každou operaci,
   která je na SMB cestou po síti, zdrží o 1 ms a započítá: dotaz na atributy, otevření souboru nebo
@@ -182,5 +274,7 @@ nehraje roli. Lokálně se čas obsahu mezi běhy liší až o 30 %, menší roz
 | | `close()` uvolní procházení čekající na místo; zrušení ukončí `next()` i vlákna |
 | | neexistující kořenová složka se nahlásí a procházení hned skončí |
 | | hledání běží už během procházení a na konci `processed == total` |
+| `FastPathsTest` | `Folding` (text i mapa) proti původní implementaci pro všech 65 536 znaků BMP; přímé hledání proti `Pattern` pro záludné dvojice (ſ, K, İ, ß, sigma, digrafy) a přes 400 000 dvojic znaků |
+| `WarmupTest` | vzorky v aplikaci = generátor; každý vzorek přečte jeho čtečka; zahřívání dodrží limit a po začátku hledání skončí do 0,5 s |
 | `FolderWalkTest` (jen Windows) | při pozastaveném procházení jdou všechny prošlé složky přejmenovat, tedy nic nezůstalo otevřené |
 | `HiddenAndExcludedTest`, `SearchEngineTest`, `MultipleSourcesTest` a další | skryté a vyloučené položky, zrušení, více kořenových složek, průběh — beze změny, nad novým procházením |

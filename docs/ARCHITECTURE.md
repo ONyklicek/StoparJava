@@ -51,6 +51,9 @@ složky ─► FolderWalk (až 8 vláken, atributy z výpisu složky)
   a zavře dřív, než se otevře cokoli pod ní. Ukazatel průběhu zná celkový počet až po projití stromu.
 * **Soubory se neblokují** ([FILE-READING.md](FILE-READING.md)). `FileInput` soubor otevře, přečte
   a zavře; velký čte po 8MB kusech, každý s vlastním otevřením, a pozná, když se soubor mezi kusy změnil.
+* **Zahřátí při startu** ([SEARCH.md](SEARCH.md#zahřátí-při-startu)). `Warmup` od úvodní obrazovky
+  až 2 s čte vzorové dokumenty, aby první hledání neběželo na nezkompilovaném kódu; skončí, když začne
+  hledání.
 * **Bloky se posílají, ne vracejí.** Java nemá generátory, čtečky proto volají `BlockSink`.
   Pořadí bloků je pro stejný soubor vždy stejné — náhled se k bloku vrací podle jeho čísla.
 * **Zrušení** jde přes `CancellationToken` a `CancelledException`, kontroluje se u každého bloku.
