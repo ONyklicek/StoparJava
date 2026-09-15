@@ -1,0 +1,186 @@
+# Procházení a hledání
+
+Jak Stopař projde strom složek a prohledá nalezené soubory. Čtení obsahu jednotlivých souborů popisuje
+[FILE-READING.md](FILE-READING.md).
+
+## Přehled
+
+```
+kořenové složky
+      │
+      ▼
+FolderWalk ── až 8 vláken, každé vypisuje jednu složku (walkFileTree, hloubka 1)
+      │        atributy souborů bere z výpisu složky
+      │
+      ▼  fronta bez zámku, soubory po celých složkách, čeká nejvýš ~10 000
+      │
+SearchEngine ── MaxDegreeOfParallelism vláken (výchozí min(16, 2 × jádra))
+      │         inspect: název → obsah (FileInput + Extractors) → název složky
+      ▼
+SearchListener ── resultFound / errorFound / progressChanged → okno
+```
+
+Procházení a hledání běží **zároveň**. Dřív se nejdřív prošel celý strom do seznamu a teprve pak se
+hledalo; kvůli tomu na síťovém disku s miliony souborů trvalo minuty, než přišel první výsledek,
+a seznam cest zabral stovky MB.
+
+## `FolderWalk`
+
+`cz.nyoncode.stopar.core.search.FolderWalk` (package-private, používá ho jen `SearchEngine`).
+
+### Atributy z výpisu složky
+
+Výpis složky na Windows (`FindFirstFile` / `FindNextFile`) obsahuje u každého souboru velikost, data
+i atributy skrytý a systémový. `Files.walkFileTree` je předá visitoru tak, jak přišly
+(`BasicFileAttributesHolder` ve `FileTreeWalker`); na Windows jde o `WindowsFileAttributes`, které jsou
+zároveň `DosFileAttributes`.
+
+Dřív se na každý soubor kód ptal znovu, a to třikrát: `Files.readAttributes` při procházení,
+`DosFileAttributes` kvůli skrytým souborům a znovu `Files.readAttributes` v `inspect`. U každé podsložky
+ještě dvakrát (reparse point, skrytá). Na síťovém disku je každý takový dotaz cesta tam a zpět
+a mezipaměť klienta SMB je malá a krátkodobá (desítky položek, sekundy); dotaz z `inspect` přicházel až
+po dokončení procházení, kdy už dávno vypršela.
+
+Teď:
+
+* `FolderWalk.sort` rozhoduje jen z atributů výpisu: složka, junction (`isDirectory && isOther`),
+  symbolický odkaz, obyčejný soubor, skrytý/systémový (přetypování na `DosFileAttributes`, dotaz jen jako
+  záloha, kdyby atributy DOS nebyly).
+* `inspect` dostane atributy s cestou (`FolderWalk.Found`) a použije je pro velikost a data. Jen
+  u symbolického odkazu se ptá znovu, protože atributy výpisu popisují odkaz, ne cíl.
+
+Mimo Windows výpis atributy nenese a `walkFileTree` si je na každou položku zjistí (`lstat`), což je na
+lokálním disku levné. Skrytý soubor tam znamená tečku na začátku názvu.
+
+### Složky se neblokují
+
+Každá složka se vypíše přes `Files.walkFileTree(folder, noneOf(FileVisitOption.class), 1, visitor)`.
+`walkFileTree` otevírá `DirectoryStream` v try-with-resources, takže se složka zavře i při chybě
+a zrušení. Soubory a podsložky se nejdřív posbírají do seznamů a **teprve po zavření složky** se
+podsložky zařadí k vypsání a soubory předají hledání. Čekání na místo ve frontě tedy nikdy nedrží
+složku otevřenou a podsložka se otevírá až po zavření nadřazené.
+
+Najednou je otevřeno nejvýš tolik složek, kolik je vláken procházení, každá jen po dobu výpisu.
+Výpis obrovské složky na síťovém disku může trvat sekundy a po tu dobu složku nejde přejmenovat;
+stejně se chová Průzkumník i dialog Otevřít.
+
+### Víc vláken
+
+Výpis složky na síťovém disku je skoro celý čekání na síť. `SearchEngine` spouští
+`min(MAX_WALKERS = 8, MaxDegreeOfParallelism)` vláken procházení. Složky k vypsání jsou v
+`LinkedBlockingDeque`, bere se zepředu a podsložky se přidávají dopředu, takže procházení jde nejdřív do
+hloubky jako dřív. Počitadlo `unfinished` drží složky ve frontě a rozpracované; na nule jsou všechny
+soubory předané a nastaví se `over`.
+
+Složka, jejíž výpis selhal uprostřed, se nahlásí; už vypsané soubory se prohledají, podsložky ne.
+Neexistující kořenová složka se nahlásí hned na začátku.
+
+### Omezená fronta souborů
+
+Soubory čekají v `ConcurrentLinkedQueue`, počet drží `AtomicInteger waiting`.
+
+* Vlákno procházení předá **celou složku najednou** (`addAll`), jakmile čeká méně než `WAITING`
+  (10 000) souborů. Jinak počká (`parkNanos` od 100 µs, zdvojnásobuje se až na 10 ms). Paměť je tak
+  nejvýš zhruba `WAITING` plus jedna složka na vlákno, ať je strom jakkoli velký.
+* Vlákno hledání bere soubory po jednom (`next`). Když je fronta prázdná a procházení neskončilo, čeká
+  stejně. `next` vrací `null`, když je procházení u konce a fronta prázdná, nebo po zrušení. Příznak
+  `over` se čte **před** vybráním fronty, aby se nepřehlédl soubor přidaný na poslední chvíli.
+
+Fronta bez zámku byla v měření proti `ArrayBlockingQueue` o něco rychlejší (medián 4,7 s proti 4,9 s),
+rozdíl je ale na hranici šumu.
+
+### Ukončení
+
+`SearchEngine` nejdřív počká na vlákna hledání a pak zavolá `FolderWalk.close()`, které nastaví
+`stopped` a počká na vlákna procházení. Kdyby vlákna hledání skončila chybou (`Error`), procházení
+čekající na místo ve frontě se tím uvolní a běh nezůstane viset. Zrušení (`CancellationToken`) ukončí
+obě strany u další složky, souboru nebo bloku.
+
+## `SearchEngine`
+
+* `run` sestaví matcher, spustí `FolderWalk` a vlákna hledání a vrátí `SearchSummary`
+  (`filesScanned` = prohledané soubory).
+* **Limit velikosti** se kontroluje dvakrát: podle velikosti z výpisu v `inspect` a znovu podle skutečné
+  délky po otevření v `matchContent`. NTFS totiž u souboru otevřeného pro zápis aktualizuje položku ve
+  složce líně, takže log, do kterého server píše, může mít ve výpisu mnohem menší velikost.
+* V tabulce výsledků se u takového logu může ukázat starší velikost; obsah se čte vždy skutečný.
+* Pořadí výsledků odpovídá tomu, jak je vlákna dokončí; tabulka si je řadí sama.
+
+## Průběh
+
+`ScanProgress(phase, processed, total, currentFile)`:
+
+| fáze | kdy | `total` | okno ukazuje |
+| --- | --- | --- | --- |
+| `ENUMERATING` | strom se ještě prochází, hledá se zároveň | dosud nalezené soubory | „Hledám… prohledáno 12 345 z dosud nalezených 48 000“, neurčitý ukazatel |
+| `SEARCHING` | strom je prošlý | všechny soubory | „Hledám…“ a procenta |
+| `FINISHED` / `CANCELLED` | konec | všechny nalezené | souhrn |
+
+Průběh posílají vlákna hledání po každém souboru a vlákna procházení po každé složce. Okno si nejnovější
+stav vyzvedává časovačem, takže počet událostí nevadí. Čísla se píší s mezerami po tisících (`%,d`
+v české lokalizaci).
+
+## Změřeno
+
+Srovnání verze před `FolderWalk` a po něm. Každá hodnota je rozsah ze 4 střídaných běhů, dotaz
+`zakazka`, 1 % souborů odpovídá.
+
+### Lokální SSD, 200 000 souborů v 800 složkách
+
+| | před | po |
+| --- | --- | --- |
+| názvy: první výsledek | 1,0–1,5 s | 3–6 ms |
+| názvy: celkem | 1,37–1,86 s | 0,47–0,53 s |
+| obsah: první výsledek | 1,2–1,6 s | 11–34 ms |
+| obsah: celkem | 6,5–7,3 s | 5,5–5,9 s |
+| nejmenší halda, se kterou hledání v názvech doběhne | spadne i s 96 MB (`OutOfMemoryError`) | projde s 48 MB, špička 19 MB |
+
+### Simulovaný síťový disk, 10 000 souborů ve 200 složkách, 1 ms na cestu po síti
+
+| | před | po |
+| --- | --- | --- |
+| názvy: cesty po síti | 30 842 | 423 |
+| názvy: celkem | 27,7 s | 0,24–0,30 s |
+| obsah: cesty po síti | 50 842 | 20 423 |
+| obsah: celkem | 28,3–28,7 s | 1,8 s |
+| první výsledek | 26–27 s | 56–123 ms |
+
+Podíl jednotlivých částí:
+
+| vlákna procházení | názvy lokálně | názvy na síti | obsah na síti |
+| --- | --- | --- | --- |
+| 1 | 1,26–1,32 s | 0,84 s | 2,2 s |
+| 2 | 1,1–1,2 s | 0,52 s | 1,9 s |
+| 4 | 0,57 s | 0,33 s | 1,76 s |
+| 8 | 0,46–0,55 s | 0,25 s | 1,78 s |
+
+U obsahu rozhodují otevření a čtení souborů (2 cesty po síti na soubor), počet vláken procházení tam
+nehraje roli. Lokálně se čas obsahu mezi běhy liší až o 30 %, menší rozdíly v tabulkách jsou šum.
+
+### Jak se měřilo
+
+* Stromy vygenerované programem: `oddeleniN/projektM/`, soubory `zaznam-N.txt`, každý stý
+  `zakazka-N.txt` s textem „zakazka 4471“.
+* Samostatné JVM pro každou variantu, `-Xmx4g`, jedno zahřívací kolo. Paměť jako špička obsazení haldy
+  (`MemoryPoolMXBean`) a zkouška s malým `-Xmx`.
+* **Síťový disk je simulace**, ne SMB. Náhradní `FileSystemProvider`
+  (`-Djava.nio.file.spi.DefaultFileSystemProvider`) obaluje výchozí souborový systém a každou operaci,
+  která je na SMB cestou po síti, zdrží o 1 ms a započítá: dotaz na atributy, otevření souboru nebo
+  výpisu, čtení, každých 256 položek výpisu. Položky výpisu nesou atributy jako na Windows
+  (`BasicFileAttributesHolder`, `DosFileAttributes`) a `os.name` je nastavené na Windows, aby kód šel
+  stejnou cestou jako tam. Skutečný klient SMB má krátkou mezipaměť atributů, takže verze před
+  `FolderWalk` by na malých složkách dopadla o něco lépe; počet cest po síti na soubor ale model
+  ukazuje věrně.
+* Měřicí program není součástí repozitáře.
+
+## Co hlídají testy
+
+| test | co ověřuje |
+| --- | --- |
+| `FolderWalkTest` | každý soubor přesně jednou při 8 vláknech procházení |
+| | procházení se zastaví na limitu fronty, když nikdo nebere soubory, a po odebrání dojde do konce |
+| | `close()` uvolní procházení čekající na místo; zrušení ukončí `next()` i vlákna |
+| | neexistující kořenová složka se nahlásí a procházení hned skončí |
+| | hledání běží už během procházení a na konci `processed == total` |
+| `FolderWalkTest` (jen Windows) | při pozastaveném procházení jdou všechny prošlé složky přejmenovat, tedy nic nezůstalo otevřené |
+| `HiddenAndExcludedTest`, `SearchEngineTest`, `MultipleSourcesTest` a další | skryté a vyloučené položky, zrušení, více kořenových složek, průběh — beze změny, nad novým procházením |

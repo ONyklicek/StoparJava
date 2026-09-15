@@ -74,7 +74,8 @@ překládá s `--release 8`, takže API novější Javy se do kódu nedostane.
 | `stopar-app` | spuštění, spustitelný JAR a přenosný ZIP |
 | `stopar-testkit` | generátory testovacích dokumentů (jen pro testy) |
 
-Podrobnosti o stavbě jsou v [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+Podrobnosti o stavbě jsou v [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), jak se prochází a hledá v [docs/SEARCH.md](docs/SEARCH.md)
+a jak se čtou soubory, aby je Stopař neblokoval, v [docs/FILE-READING.md](docs/FILE-READING.md).
 
 ---
 
