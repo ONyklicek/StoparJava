@@ -112,6 +112,8 @@ public final class MainWindow extends JFrame {
     private final JLabel emptyTitle = Ui.heading("Zadejte složku a hledaný výraz", 15f);
     private final JLabel emptyHint = Ui.muted("");
 
+    private static final Locale CZECH = new Locale("cs", "CZ");
+
     private final DefaultListModel<ScanError> errors = new DefaultListModel<>();
     private final JPanel errorPane = Card.clear(new BorderLayout(0, 6));
 
@@ -623,13 +625,17 @@ public final class MainWindow extends JFrame {
     private void drainTick() {
         boolean added = drainQueues();
         ScanProgress now = progress;
+        CancellationToken token = cancellation;
+        boolean stopping = token != null && token.isCancelled();
         if (now.phase() == ScanPhase.ENUMERATING) {
+            // The search runs while the walk goes on, so there is a count to show but no share of a whole yet.
             status.setProgress(-1);
-            status.setStatus("Procházím strukturu…");
+            status.setStatus(stopping ? "Zastavuji…"
+                    : now.total() == 0 ? "Procházím strukturu…"
+                    : "Hledám… prohledáno " + count(now.processed()) + " z dosud nalezených " + count(now.total()));
         } else if (now.phase() == ScanPhase.SEARCHING) {
             status.setProgress(now.percent());
-            CancellationToken token = cancellation;
-            status.setStatus(token != null && token.isCancelled() ? "Zastavuji…" : "Hledám…");
+            status.setStatus(stopping ? "Zastavuji…" : "Hledám…");
         }
         status.setCurrentFile(now.currentFile());
         if (added) {
@@ -664,6 +670,11 @@ public final class MainWindow extends JFrame {
             status.setErrors(errors.size());
         }
         return !batch.isEmpty();
+    }
+
+    /** A count as Czech writes it, thousands apart: 12 345. */
+    static String count(int value) {
+        return String.format(CZECH, "%,d", value);
     }
 
     /** Czech needs three forms; "nalezeno 1 souborů" reads as a bug. */

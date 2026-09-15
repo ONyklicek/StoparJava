@@ -27,36 +27,27 @@ import cz.nyoncode.stopar.core.util.Texts;
 
 import java.io.IOException;
 import java.nio.file.AccessDeniedException;
-import java.nio.file.DirectoryStream;
 import java.nio.file.FileSystemException;
 import java.nio.file.Files;
-import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.NotDirectoryException;
 import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.nio.file.attribute.BasicFileAttributes;
-import java.nio.file.attribute.DosFileAttributes;
-import java.util.ArrayDeque;
 import java.util.ArrayList;
-import java.util.Deque;
 import java.util.List;
-import java.util.Locale;
-import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.regex.Pattern;
+import java.util.function.Consumer;
 
 /**
- * Walks the tree, then searches. Collecting the file list first costs one extra pass but buys a
- * determinate progress bar, which is worth far more on a slow network share than the pass costs.
+ * Searches files as the walk finds them. On a network share with millions of files the first results
+ * come in seconds and memory stays flat; the price is a progress bar that only knows how much there is
+ * once the walk is over. See {@link FolderWalk}.
  */
 @ThreadSafe
 public final class SearchEngine {
 
     /** Blocks are kept whole with every match position; this caps what one occurrence carries. */
     static final int MAX_BLOCK_CHARS = 4000;
-
-    private static final boolean WINDOWS = System.getProperty("os.name", "").toLowerCase(Locale.ROOT).startsWith("windows");
 
     /** What a file another program has open or locked is explained as. */
     private static final String HELD = "Soubor je právě otevřený v jiném programu.";
@@ -104,17 +95,9 @@ public final class SearchEngine {
         }
     }
 
-    /** Runs a search on the calling thread, using worker threads for the files. */
+    /** Runs a search on the calling thread, using threads of its own for the walk and for the files. */
     public SearchSummary run(SearchOptions options, CancellationToken token, SearchListener listener) {
         Problems problems = new Problems(listener);
-
-        List<Path> files;
-        try {
-            files = enumerate(options, token, problems, listener);
-        } catch (CancelledException e) {
-            listener.progressChanged(new ScanProgress(ScanPhase.CANCELLED, 0, 0, ""));
-            return new SearchSummary(0, 0, problems.errors.get(), true, problems.tooBig.get(), problems.tooSlow.get());
-        }
 
         // What only the file-name mode has is a whole to describe: there the mask is the name from first
         // character to last, so faktura*2026*.pdf has to end in .pdf.
@@ -134,20 +117,28 @@ public final class SearchEngine {
         List<String> roots = options.rootList();
         AtomicInteger processed = new AtomicInteger();
         AtomicInteger matched = new AtomicInteger();
-        AtomicInteger next = new AtomicInteger();
-        int total = files.size();
+        FolderWalk[] holder = new FolderWalk[1];
+        Consumer<String> report = current -> {
+            FolderWalk walk = holder[0];
+            listener.progressChanged(new ScanProgress(walk.isOver() ? ScanPhase.SEARCHING : ScanPhase.ENUMERATING,
+                    processed.get(), walk.discovered(), current));
+        };
+        FolderWalk walk = new FolderWalk(options, token, problems::error, report);
+        holder[0] = walk;
 
-        listener.progressChanged(new ScanProgress(ScanPhase.SEARCHING, 0, total, ""));
+        listener.progressChanged(new ScanProgress(ScanPhase.ENUMERATING, 0, 0, ""));
+        int threads = Math.max(1, options.getMaxDegreeOfParallelism());
+        walk.start(Math.min(FolderWalk.MAX_WALKERS, threads));
 
         Runnable worker = () -> {
             while (!token.isCancelled()) {
-                int index = next.getAndIncrement();
-                if (index >= total) {
+                FolderWalk.Found found = walk.next();
+                if (found == null) {
                     return;
                 }
-                Path path = files.get(index);
+                Path path = found.path;
                 try {
-                    FileResult result = inspect(path, options, roots, matcher, token, problems);
+                    FileResult result = inspect(path, found.attributes, options, roots, matcher, token, problems);
                     if (result != null) {
                         matched.incrementAndGet();
                         listener.resultFound(result);
@@ -157,13 +148,12 @@ public final class SearchEngine {
                 } catch (RuntimeException e) {
                     problems.error(path.toString(), describe(e));
                 } finally {
-                    int done = processed.incrementAndGet();
-                    listener.progressChanged(new ScanProgress(ScanPhase.SEARCHING, done, total, path.toString()));
+                    processed.incrementAndGet();
+                    report.accept(path.toString());
                 }
             }
         };
 
-        int threads = Math.max(1, Math.min(options.getMaxDegreeOfParallelism(), Math.max(1, total)));
         List<Thread> workers = new ArrayList<>(threads);
         for (int i = 0; i < threads; i++) {
             Thread thread = new Thread(worker, "stopar-search-" + (i + 1));
@@ -173,16 +163,16 @@ public final class SearchEngine {
         }
         boolean interrupted = false;
         for (Thread thread : workers) {
-            boolean joined = false;
-            while (!joined) {
-                try {
-                    thread.join();
-                    joined = true;
-                } catch (InterruptedException e) {
-                    // Stop the workers and wait for them all the same; the flag is restored at the end.
-                    token.cancel();
-                    interrupted = true;
-                }
+            interrupted |= joinUninterruptibly(thread, token);
+        }
+        boolean closed = false;
+        while (!closed) {
+            try {
+                walk.close();
+                closed = true;
+            } catch (InterruptedException e) {
+                token.cancel();
+                interrupted = true;
             }
         }
         if (interrupted) {
@@ -190,151 +180,30 @@ public final class SearchEngine {
         }
 
         boolean cancelled = token.isCancelled();
-        listener.progressChanged(new ScanProgress(cancelled ? ScanPhase.CANCELLED : ScanPhase.FINISHED, processed.get(), total, ""));
+        listener.progressChanged(new ScanProgress(cancelled ? ScanPhase.CANCELLED : ScanPhase.FINISHED,
+                processed.get(), walk.discovered(), ""));
         return new SearchSummary(processed.get(), matched.get(), problems.errors.get(), cancelled,
                 problems.tooBig.get(), problems.tooSlow.get());
     }
 
-    // ---------------------------------------------------------------- walking the tree
-
-    /** Iterative on purpose: one unreadable folder must not take the whole walk down. */
-    private List<Path> enumerate(SearchOptions options, CancellationToken token, Problems problems, SearchListener listener) {
-        List<Path> files = new ArrayList<>();
-        Set<String> excluded = options.excludedFolderSet();
-        List<Pattern> excludedFiles = options.excludedFileMasks();
-        Set<String> wanted = options.extensionSet();
-
-        // An archive nobody is going to open should not sit in the progress bar either.
-        boolean skipArchives = options.getMode() == SearchMode.CONTENT && !options.isSearchZip();
-
-        Deque<Path> stack = new ArrayDeque<>();
-
-        // Every folder that was asked for, and every one that could not be opened is said so: with two
-        // shares listed, one of them being down is exactly the case where half a result set would
-        // otherwise pass for the whole of it.
-        for (String folder : options.rootList()) {
+    /** Stop the threads and wait for them all the same; whether an interrupt came is returned, to be restored. */
+    private static boolean joinUninterruptibly(Thread thread, CancellationToken token) {
+        boolean interrupted = false;
+        while (true) {
             try {
-                Path root = Paths.get(folder);
-                if (!Files.isDirectory(root)) {
-                    problems.error(folder, "Složka neexistuje nebo není dostupná.");
-                    continue;
-                }
-                stack.push(root.toAbsolutePath());
-            } catch (RuntimeException e) {
-                problems.error(folder, "Složka neexistuje nebo není dostupná.");
+                thread.join();
+                return interrupted;
+            } catch (InterruptedException e) {
+                token.cancel();
+                interrupted = true;
             }
-        }
-
-        while (!stack.isEmpty()) {
-            token.throwIfCancelled();
-            Path directory = stack.pop();
-
-            List<Path> children = new ArrayList<>();
-            try (DirectoryStream<Path> entries = Files.newDirectoryStream(directory)) {
-                for (Path entry : entries) {
-                    BasicFileAttributes attributes;
-                    try {
-                        attributes = Files.readAttributes(entry, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
-                    } catch (IOException | RuntimeException e) {
-                        continue;
-                    }
-                    String name = entry.getFileName().toString();
-                    if (attributes.isDirectory()) {
-                        children.add(entry);
-                        continue;
-                    }
-                    if (attributes.isSymbolicLink() && Files.isDirectory(entry)) {
-                        // Junctions and symbolic links can loop a network share back onto itself.
-                        continue;
-                    }
-                    if (!attributes.isRegularFile() && !attributes.isSymbolicLink()) {
-                        continue;
-                    }
-                    // Office scratch files mirror the document next to them; they are noise.
-                    if (name.startsWith("~$")) {
-                        continue;
-                    }
-                    if (!options.isIncludeHidden() && isHidden(entry, name)) {
-                        continue;
-                    }
-                    String extension = FileNames.lowerExtension(name);
-                    if (wanted != null && !wanted.contains(extension)) {
-                        continue;
-                    }
-                    if (skipArchives && extension.equals(".zip")) {
-                        continue;
-                    }
-                    if (excludedFiles != null && matchesAny(excludedFiles, name)) {
-                        continue;
-                    }
-                    files.add(entry);
-                }
-            } catch (IOException | RuntimeException e) {
-                problems.error(directory.toString(), describe(e));
-                continue;
-            }
-
-            listener.progressChanged(new ScanProgress(ScanPhase.ENUMERATING, files.size(), 0, directory.toString()));
-
-            if (!options.isIncludeSubfolders()) {
-                continue;
-            }
-            for (Path child : children) {
-                String name = child.getFileName().toString();
-                if (isReparsePoint(child)) {
-                    continue;
-                }
-                if (!options.isIncludeHidden() && isHidden(child, name)) {
-                    continue;
-                }
-                if (excluded.contains(name)) {
-                    continue;
-                }
-                stack.push(child);
-            }
-        }
-        return files;
-    }
-
-    private static boolean matchesAny(List<Pattern> masks, String name) {
-        for (Pattern mask : masks) {
-            if (mask.matcher(name).matches()) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    /** A Windows junction reads as "other" rather than as a directory or a link. */
-    private static boolean isReparsePoint(Path directory) {
-        try {
-            BasicFileAttributes attributes = Files.readAttributes(directory, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
-            return attributes.isSymbolicLink() || attributes.isOther();
-        } catch (IOException | RuntimeException e) {
-            return false;
-        }
-    }
-
-    /**
-     * Hidden or system on Windows, a leading dot elsewhere. Reading the attributes of a file that
-     * vanished mid-walk throws, and that is not worth aborting over.
-     */
-    private static boolean isHidden(Path entry, String name) {
-        if (!WINDOWS) {
-            return name.startsWith(".");
-        }
-        try {
-            DosFileAttributes dos = Files.readAttributes(entry, DosFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
-            return dos.isHidden() || dos.isSystem();
-        } catch (IOException | RuntimeException e) {
-            return false;
         }
     }
 
     // ---------------------------------------------------------------- one file
 
-    private @Nullable FileResult inspect(Path path, SearchOptions options, List<String> roots, TextMatcher matcher,
-                                         CancellationToken token, Problems problems) {
+    private @Nullable FileResult inspect(Path path, BasicFileAttributes listed, SearchOptions options, List<String> roots,
+                                         TextMatcher matcher, CancellationToken token, Problems problems) {
         token.throwIfCancelled();
 
         // What has been found in this file so far, when what was asked for has several parts.
@@ -349,7 +218,10 @@ public final class SearchEngine {
         long created = FileResult.UNKNOWN_TIME;
         long size = 0;
         try {
-            BasicFileAttributes attributes = Files.readAttributes(path, BasicFileAttributes.class);
+            // The listing's attributes, unless the entry is a link: those describe the link, not the file.
+            BasicFileAttributes attributes = listed.isSymbolicLink()
+                    ? Files.readAttributes(path, BasicFileAttributes.class)
+                    : listed;
             modified = attributes.lastModifiedTime().toMillis();
             created = attributes.creationTime().toMillis();
             size = attributes.size();
@@ -455,6 +327,14 @@ public final class SearchEngine {
         }
 
         try (RandomInput file = input) {
+            // NTFS updates a folder listing lazily for a file that is open for writing, so a log that has
+            // grown since it was last closed can be listed far smaller than it is.
+            if (file.length() > options.getMaxFileSizeBytes()) {
+                String reason = "Soubor je větší než " + options.getMaxFileSizeMb() + " MB, dovnitř se nedívalo.";
+                result.setUnreadableReason(reason);
+                problems.tooBigToRead(location, reason);
+                return;
+            }
             // What an archive leaves unread reaches the same pane as everything else not read.
             ReadContext context = ReadContext.of(options, extractors).withToken(token).withNotice((reason, kind) -> {
                 if (kind == SkipReason.TOO_BIG) {
