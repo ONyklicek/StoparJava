@@ -35,7 +35,8 @@ public final class SplashWindow {
     /** Set with wide tracking, which reads as "S T O P A Ř" without depending on a thin space in the font. */
     static final String TITLE = "STOPAŘ";
     static final String SUBTITLE = "vyhledávání v souborech";
-    static final String FOOTER = "Ondřej Nyklíček · NyonCode.cz";
+    //static final String FOOTER = "Ondřej Nyklíček · NyonCode.cz";
+    static final String FOOTER = "";
 
     final JWindow window;
     private final JLabel stepLabel;

@@ -262,17 +262,17 @@ public final class HelpWindow {
         JLabel version = new Ui.ThemedLabel(HelpDocument.aboutVersion(Version.current().toShortString(),
                 AppSettings.isPortable()), () -> Theme.palette().faint);
         version.setFont(Fonts.mono(12f));
-        JLabel author = new Ui.ThemedLabel("Vytvořil", () -> Theme.palette().text);
-        JLabel authorName = Ui.heading("Ondřej Nyklíček", 13f);
+        //JLabel author = new Ui.ThemedLabel("Vytvořil", () -> Theme.palette().text);
+        //JLabel authorName = Ui.heading("Ondřej Nyklíček", 13f);
         JPanel byline = Card.clear(new FlowLayout(FlowLayout.LEFT, 0, 0));
-        byline.add(author);
-        byline.add(javax.swing.Box.createHorizontalStrut(4));
-        byline.add(authorName);
-        LinkButton link = new LinkButton("nyoncode.cz", e -> browse());
-        link.setToolTipText(HelpDocument.SITE);
-        link.getAccessibleContext().setAccessibleName("Otevřít nyoncode.cz");
+        //byline.add(author);
+        //byline.add(javax.swing.Box.createHorizontalStrut(4));
+        //byline.add(authorName);
+        //LinkButton link = new LinkButton("nyoncode.cz", e -> browse());
+        //link.setToolTipText(HelpDocument.SITE);
+        //link.getAccessibleContext().setAccessibleName("Otevřít nyoncode.cz");
         JPanel linkRow = Card.clear(new FlowLayout(FlowLayout.LEFT, 0, 0));
-        linkRow.add(link);
+        //linkRow.add(link);
 
         for (JComponent line : new JComponent[] {name, subtitle, version, byline, linkRow}) {
             line.setAlignmentX(Component.LEFT_ALIGNMENT);
