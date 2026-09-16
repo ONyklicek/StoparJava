@@ -64,6 +64,10 @@ Sestavení vyrobí `stopar-app/target/stopar-app-VERSION-standalone.jar` a
 `stopar-app/target/stopar-app-VERSION-portable.zip`. Stačí JDK 8, nebo novější JDK — pak se
 překládá s `--release 8`, takže API novější Javy se do kódu nedostane.
 
+Verzi určuje tag. Vydání je `git tag v1.2.3 && git push origin v1.2.3`: workflow Release sestaví
+verzi 1.2.3 a založí GitHub release s JARem a přenosným ZIPem. V `pom.xml` je jen vývojová verze
+(`<revision>`), kterou hlásí lokální sestavení.
+
 | Modul | Co v něm je |
 | --- | --- |
 | `stopar-core` | vyhledávací jádro: čtení textu, porovnávání, dotazy, okolí nálezu, nastavení, CSV, ZIP nalezených souborů |

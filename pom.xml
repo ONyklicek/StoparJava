@@ -6,7 +6,7 @@
 
     <groupId>cz.nyoncode.stopar</groupId>
     <artifactId>stopar-parent</artifactId>
-    <version>0.1.0</version>
+    <version>${revision}</version>
     <packaging>pom</packaging>
 
     <name>Stopař</name>
@@ -27,6 +27,12 @@
     </modules>
 
     <properties>
+        <!--
+          The one place the version lives; every module inherits it. A release takes it from the tag instead:
+          the Release workflow builds tag v1.2.3 with -Drevision=1.2.3.
+        -->
+        <revision>0.1.1-SNAPSHOT</revision>
+
         <!-- Target: Java 8 (1.8.0_461 and newer). Built with JDK 8, or with a newer JDK using release 8. -->
         <java.version>1.8</java.version>
         <maven.compiler.source>${java.version}</maven.compiler.source>

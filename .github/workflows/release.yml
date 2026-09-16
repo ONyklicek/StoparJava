@@ -1,6 +1,6 @@
 name: Release
 
-# Standalone jar and portable zip (Java 8+). Manual run: artifacts only. Tag v*: artifacts plus a GitHub release.
+# Standalone jar and portable zip (Java 8+). Manual run: artifacts only. Tag v1.2.3: version 1.2.3, artifacts plus a GitHub release.
 on:
   workflow_dispatch:
   push:
@@ -27,8 +27,33 @@ jobs:
           java-version: '8'
           cache: maven
 
+      # The tag is the version: v1.2.3 builds 1.2.3, whatever <revision> says in pom.xml
+      - name: Version from tag
+        if: github.ref_type == 'tag'
+        shell: bash
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Tag '$TAG' must look like v1.2.3"
+            exit 1
+          fi
+          echo "REVISION=-Drevision=${TAG#v}" >> "$GITHUB_ENV"
+
       - name: Build
-        run: ./mvnw -B -ntp verify
+        run: ./mvnw -B -ntp verify $REVISION
+
+      - name: Check reported version
+        if: github.ref_type == 'tag'
+        shell: bash
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          reported="$(unzip -p stopar-app/target/stopar-app-*-standalone.jar cz/nyoncode/stopar/core/util/version.properties | tr -d '\r' | sed -n 's/^version=//p')"
+          if [[ "$reported" != "${TAG#v}" ]]; then
+            echo "::error::The application reports '$reported', the tag is '$TAG'"
+            exit 1
+          fi
 
       - name: Name files
         shell: bash
