@@ -169,6 +169,31 @@ class FolderWalkTest {
     }
 
     @Test
+    @Timeout(value = 30, unit = TimeUnit.SECONDS)
+    @DisplayName("A folder that fails in an unexpected way is reported and the walk still ends")
+    void unexpectedFailureStillEndsTheWalk() throws Exception {
+        Set<String> expected = tree(4, 5);
+        List<ScanError> errors = Collections.synchronizedList(new ArrayList<>());
+        SearchOptions options = Searches.options(root, "x");
+        options.setMode(SearchMode.FILE_NAMES);
+        FolderWalk walk = new FolderWalk(options, CancellationToken.none(), (path, reason) -> errors.add(new ScanError(path, reason)),
+                folder -> {
+                    throw new NoClassDefFoundError("cz/nyoncode/stopar/core/search/Missing");
+                });
+
+        walk.start(2);
+        Set<String> taken = new HashSet<>();
+        FolderWalk.Found found;
+        while ((found = walk.next()) != null) {
+            taken.add(found.path.toString());
+        }
+        walk.close();
+
+        assertTrue(expected.containsAll(taken));
+        assertTrue(errors.stream().anyMatch(e -> e.path().equals(root.toString())), errors.toString());
+    }
+
+    @Test
     @DisplayName("Folders that do not exist are reported and the walk is over at once")
     void missingRootsAreReported() throws Exception {
         List<ScanError> errors = new ArrayList<>();

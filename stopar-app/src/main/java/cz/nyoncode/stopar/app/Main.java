@@ -51,24 +51,43 @@ public final class Main {
                 pause();
                 splash.step("Načítám nastavení…", 50);
                 settings = AppSettings.load();
+                settings.prepareSaving();
                 pause();
-            } catch (RuntimeException e) {
+            } catch (RuntimeException | LinkageError e) {
                 settings = new AppSettings();
             }
             AppSettings loaded = settings;
             SwingUtilities.invokeLater(() -> {
-                splash.step("Připravuji vzhled…", 78);
-                Theme.apply(Theme.Mode.fromSetting(loaded.getTheme()));
-                splash.step("Otevírám okno…", 100);
-                MainWindow window = new MainWindow(loaded);
-                window.onSearchStarting(warmup::cancel);
-                installFailureHandler(window);
-                window.setVisible(true);
-                splash.close();
+                try {
+                    splash.step("Připravuji vzhled…", 78);
+                    Theme.apply(Theme.Mode.fromSetting(loaded.getTheme()));
+                    splash.step("Otevírám okno…", 100);
+                    MainWindow window = new MainWindow(loaded);
+                    window.onSearchStarting(warmup::cancel);
+                    installFailureHandler(window);
+                    window.setVisible(true);
+                    splash.close();
+                } catch (RuntimeException | Error e) {
+                    failStart(splash, e);
+                }
             });
         }, "stopar-startup");
         startup.setDaemon(true);
         startup.start();
+    }
+
+    /**
+     * The window could not be opened. The splash has no close button, so left on screen it would keep
+     * the process running with nothing to end it but the task manager.
+     */
+    private static void failStart(SplashWindow splash, Throwable failure) {
+        try {
+            splash.close();
+            Window owner = null;
+            JOptionPane.showMessageDialog(owner, "Stopař se nepodařilo spustit: " + failure, "Stopař", JOptionPane.ERROR_MESSAGE);
+        } finally {
+            System.exit(1);
+        }
     }
 
     /** A short pause so each step is seen; start-up is quick enough that the splash would only flicker. */

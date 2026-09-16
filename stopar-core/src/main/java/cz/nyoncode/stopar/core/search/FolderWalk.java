@@ -103,6 +103,8 @@ final class FolderWalk {
     private final Object handover = new Object();
     private final AtomicInteger discovered = new AtomicInteger();
     private final List<Thread> walkers = new ArrayList<>();
+    /** Walkers still running; once none are, no more files will come, however the last one ended. */
+    private final AtomicInteger alive = new AtomicInteger();
     /** Every folder listed and every file found handed over. */
     private volatile boolean over;
     /** The search is done with the walk, finished or not. */
@@ -151,6 +153,7 @@ final class FolderWalk {
             over = true;
             return;
         }
+        alive.set(Math.max(1, threads));
         for (int i = 0; i < Math.max(1, threads); i++) {
             Thread thread = new Thread(this::walk, "stopar-walk-" + (i + 1));
             thread.setDaemon(true);
@@ -230,6 +233,11 @@ final class FolderWalk {
                 }
                 try {
                     list(folder);
+                } catch (RuntimeException | LinkageError | StackOverflowError e) {
+                    if (e instanceof CancelledException) {
+                        throw (CancelledException) e;
+                    }
+                    error.accept(folder.toString(), SearchEngine.describe(e));
                 } finally {
                     unfinished.decrementAndGet();
                 }
@@ -238,6 +246,11 @@ final class FolderWalk {
             // stopped
         } catch (InterruptedException e) {
             token.cancel();
+        } finally {
+            // A walker that died must not leave the search waiting for files nobody is going to list.
+            if (alive.decrementAndGet() == 0) {
+                over = true;
+            }
         }
     }
 

@@ -914,12 +914,21 @@ public final class MainWindow extends JFrame {
 
     private void runInBackground(java.util.function.Supplier<String> work, Runnable after) {
         Thread thread = new Thread(() -> {
-            String message = work.get();
-            SwingUtilities.invokeLater(() -> {
-                busy(false, "");
-                after.run();
-                showNotice(message);
-            });
+            // Whatever happens, the buttons come back: an export that failed on a class it could not load
+            // (a JAR on a lost network share) would otherwise leave them disabled for good.
+            String message = "Nepodařilo se dokončit.";
+            try {
+                message = work.get();
+            } catch (RuntimeException | Error e) {
+                message = "Nepodařilo se dokončit: " + SearchEngine.describe(e);
+            } finally {
+                String said = message;
+                SwingUtilities.invokeLater(() -> {
+                    busy(false, "");
+                    after.run();
+                    showNotice(said);
+                });
+            }
         }, "stopar-export");
         thread.setDaemon(true);
         thread.start();
@@ -1073,22 +1082,29 @@ public final class MainWindow extends JFrame {
         }
     }
 
+    /** Always ends the application: a failure while storing state (a JAR on a lost network share) must not keep the window open. */
     private void onClose() {
-        CancellationToken token = cancellation;
-        if (token != null) {
-            token.cancel();
+        try {
+            CancellationToken token = cancellation;
+            if (token != null) {
+                token.cancel();
+            }
+            form.capture();
+            results.storeWidths();
+            boolean maximized = (getExtendedState() & Frame.MAXIMIZED_BOTH) == Frame.MAXIMIZED_BOTH;
+            settings.setWindowMaximized(maximized);
+            if (!maximized) {
+                settings.setWindowWidth(getWidth());
+                settings.setWindowHeight(getHeight());
+            }
+            settings.save();
+            preview.shutdown();
+        } finally {
+            try {
+                dispose();
+            } finally {
+                System.exit(0);
+            }
         }
-        form.capture();
-        results.storeWidths();
-        boolean maximized = (getExtendedState() & Frame.MAXIMIZED_BOTH) == Frame.MAXIMIZED_BOTH;
-        settings.setWindowMaximized(maximized);
-        if (!maximized) {
-            settings.setWindowWidth(getWidth());
-            settings.setWindowHeight(getHeight());
-        }
-        settings.save();
-        preview.shutdown();
-        dispose();
-        System.exit(0);
     }
 }

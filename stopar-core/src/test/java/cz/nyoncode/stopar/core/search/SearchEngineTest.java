@@ -213,6 +213,39 @@ class SearchEngineTest {
     }
 
     @Test
+    @DisplayName("A reader that cannot be loaded costs its file, not the search thread and the files after it")
+    void aReaderThatCannotBeLoadedCostsOnlyItsFile() {
+        DocumentReader unloadable = new DocumentReader() {
+            @Override
+            public String id() {
+                return "pdf-test";
+            }
+
+            @Override
+            public Set<String> extensions() {
+                return Collections.singleton(".pdf");
+            }
+
+            @Override
+            public void read(String extension, cz.nyoncode.stopar.core.io.RandomInput input,
+                             cz.nyoncode.stopar.core.extract.ReadContext context,
+                             cz.nyoncode.stopar.core.extract.BlockSink sink) {
+                throw new NoClassDefFoundError("cz/nyoncode/stopar/reader/pdf/PdfFile");
+            }
+        };
+        SearchOptions options = tree.options("faktura", SearchMode.BOTH);
+        options.setMaxDegreeOfParallelism(1);
+        SearchSummary expected = Searches.run(options).summary;
+
+        Searches.Outcome outcome = Searches.run(new SearchEngine(new Extractors(Collections.singletonList(unloadable))),
+                options, CancellationToken.none());
+
+        assertEquals(expected.filesScanned(), outcome.summary.filesScanned());
+        assertTrue(outcome.errors.stream().anyMatch(e -> e.path().equals(tree.pathTo("faktura-2026-0042.pdf").toString())
+                && e.reason().contains("Spusťte Stopaře znovu")), outcome.errors.toString());
+    }
+
+    @Test
     @DisplayName("Content mode ignores the file name")
     void contentModeIgnoresTheFileName() {
         assertFalse(Searches.run(tree.options("faktura-2026-0042", SearchMode.CONTENT)).found("faktura-2026-0042.pdf"));

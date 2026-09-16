@@ -145,7 +145,8 @@ public final class SearchEngine {
                     }
                 } catch (CancelledException e) {
                     return;
-                } catch (RuntimeException e) {
+                } catch (RuntimeException | LinkageError | StackOverflowError e) {
+                    // One file must not take a search thread with it: the rest would go unread without a word.
                     problems.error(path.toString(), describe(e));
                 } finally {
                     processed.incrementAndGet();
@@ -515,6 +516,10 @@ public final class SearchEngine {
         }
         if (e instanceof SecurityException) {
             return "Přístup odepřen.";
+        }
+        if (e instanceof LinkageError) {
+            // Started from a network share that has since gone away, the reader for this format never loaded.
+            return "Část Stopaře pro tento formát se nepodařilo načíst. Spusťte Stopaře znovu.";
         }
         return "Soubor se nepodařilo přečíst.";
     }
