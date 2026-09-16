@@ -222,6 +222,61 @@ class ContextTest {
         assertTrue(Context.read(path.toString(), 7, Searches.options(root, "x")).isEmpty());
     }
 
+    /**
+     * Ten lines, and the token of the read cancelled once the seventh is out, as moving to the next row
+     * does: past the block asked for, with the lines after it only partly read.
+     */
+    private static final DocumentReader CANCELS_PART_WAY = new DocumentReader() {
+        @Override
+        public String id() {
+            return "cancels-test";
+        }
+
+        @Override
+        public Set<String> extensions() {
+            // An extension of its own: the built-in text reader keeps .txt.
+            return Collections.singleton(".zastaveni");
+        }
+
+        @Override
+        public void read(String extension, RandomInput input, ReadContext context, BlockSink sink) {
+            for (int i = 1; i <= 10; i++) {
+                sink.accept("Řádek " + i, "radek " + i);
+                if (i == 7) {
+                    context.token().cancel();
+                }
+            }
+        }
+    };
+
+    @Test
+    @DisplayName("A read already stopped does not open the file and has no surroundings")
+    void aStoppedReadHasNoSurroundings() throws IOException {
+        Path path = text("velky.log", 1000);
+        Look look = look(path, "zakazka");
+        CancellationToken stopped = new CancellationToken();
+        stopped.cancel();
+
+        assertSame(Surroundings.NONE, Context.read(path.toString(), look.hit.blockIndex(),
+                Searches.options(root, "zakazka"), stopped));
+    }
+
+    @Test
+    @DisplayName("A read stopped part-way returns nothing rather than the part read so far")
+    void aReadStoppedPartWayReturnsNothing() throws IOException {
+        Path path = Searches.write(root.resolve("deset.zastaveni"), "x\n");
+        Extractors extractors = new Extractors(Lists.of(CANCELS_PART_WAY));
+        SearchOptions options = Searches.options(root, "x");
+
+        assertSame(Surroundings.NONE, Context.read(extractors, path.toString(), 5, options,
+                Context.DEFAULT_RADIUS, Context.NO_BUDGET, new CancellationToken()));
+
+        // The same read with nobody to stop it gets to the block and around it.
+        Surroundings whole = Context.read(extractors, path.toString(), 5, options,
+                Context.DEFAULT_RADIUS, Context.NO_BUDGET, CancellationToken.none());
+        assertEquals("Řádek 5", last(whole.before()).location());
+    }
+
     /** The detached window is the one somebody reads in, so it asks for far more than the panel. */
     @Test
     @DisplayName("Reads as wide a window as it is asked for")

@@ -1,0 +1,2 @@
+# Sample documents the start-up warm-up reads; WarmupTest compares them byte for byte with the generator.
+stopar-app/src/main/resources/cz/nyoncode/stopar/app/warmup/* -text

@@ -4,6 +4,7 @@ import cz.nyoncode.stopar.core.extract.Extractors;
 import cz.nyoncode.stopar.core.model.TextBlock;
 import cz.nyoncode.stopar.core.search.SearchOptions;
 import cz.nyoncode.stopar.core.testing.Searches;
+import cz.nyoncode.stopar.core.util.CancellationToken;
 import cz.nyoncode.stopar.core.util.Lists;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -328,6 +329,22 @@ class SheetSliceTest {
         assertEquals(5, slice.matchRow());
         assertEquals("B", slice.matchColumn());
         assertEquals(Arrays.asList(3, 4, 5, 6, 7), rows(slice));
+    }
+
+    @Test
+    @DisplayName("A read that was stopped has no slice")
+    void aStoppedReadHasNoSlice() throws IOException {
+        StringBuilder sb = new StringBuilder(String.join(";", HEADER)).append('\n');
+        for (String[] row : DATA) {
+            sb.append(String.join(";", row)).append('\n');
+        }
+        Path path = Searches.write(root.resolve("rozpocet.xlsx"), sb.toString());
+        Extractors extractors = new Extractors(Lists.of(ContextTest.CELLS));
+        CancellationToken stopped = new CancellationToken();
+        stopped.cancel();
+
+        assertNull(Sheets.read(extractors, path.toString(), 17, new SearchOptions(), Sheets.DEFAULT_RADIUS,
+                Sheets.NO_BUDGET, stopped));
     }
 
     @Test

@@ -11,6 +11,7 @@ import cz.nyoncode.stopar.core.preview.SheetSlice;
 import cz.nyoncode.stopar.core.preview.Sheets;
 import cz.nyoncode.stopar.core.preview.Surroundings;
 import cz.nyoncode.stopar.core.search.SearchOptions;
+import cz.nyoncode.stopar.core.util.CancellationToken;
 
 import javax.swing.SwingUtilities;
 import javax.swing.Timer;
@@ -69,6 +70,14 @@ final class PreviewController {
     private int panelGeneration;
     private int detachedGeneration;
 
+    /**
+     * The reads under way. Moving on stops them at the next block, so arrowing past a few big logs does
+     * not leave each of them being read to the match after nobody is looking any more.
+     */
+    private @Nullable CancellationToken panelRead;
+    private @Nullable String panelReadKey;
+    private @Nullable CancellationToken detachedRead;
+
     PreviewController(PreviewPane pane, Supplier<SearchOptions> options, Neighbours neighbours) {
         this.pane = pane;
         this.options = options;
@@ -106,12 +115,14 @@ final class PreviewController {
         file = target;
         pane.showFile(target);
         if (target == null) {
+            stopPanelRead(null);
             pane.showMessage("Vyberte soubor v tabulce", "Šipkami se pohybujete po řádcích, F3 skáče na další výskyt.");
             pushToDetached();
             return;
         }
         List<Occurrence> occurrences = target.occurrences();
         if (occurrences.isEmpty() || target.nameOnly()) {
+            stopPanelRead(null);
             occurrenceIndex = 0;
             matchIndex = 0;
             String[] message = nameMatchMessage(target);
@@ -124,6 +135,7 @@ final class PreviewController {
         matchIndex = Math.max(0, Math.min(match, current.count() - 1));
 
         String key = key(target, current, Context.DEFAULT_RADIUS);
+        stopPanelRead(key);
         SheetSlice slice = slices.get(key);
         pane.showMatch(target, occurrenceIndex, matchIndex, flatIndex(target, occurrenceIndex, matchIndex),
                 surroundings.get(key), slice);
@@ -217,10 +229,22 @@ final class PreviewController {
         int block = occurrence.blockIndex();
         SearchOptions run = options.get();
         String key = key(target, occurrence, Context.DEFAULT_RADIUS);
+        stopPanelRead(null);
+        CancellationToken token = new CancellationToken();
+        panelRead = token;
+        panelReadKey = key;
         reader.execute(() -> {
-            SheetSlice slice = Sheets.read(path, block, run);
-            Surroundings around = slice != null ? Surroundings.NONE : Context.read(path, block, run);
+            SheetSlice slice = Sheets.read(path, block, run, token);
+            Surroundings around = slice != null ? Surroundings.NONE : Context.read(path, block, run, token);
+            // Stopped part-way, what came back is not the neighbourhood and must not be remembered as one.
+            if (token.isCancelled()) {
+                return;
+            }
             SwingUtilities.invokeLater(() -> {
+                if (panelRead == token) {
+                    panelRead = null;
+                    panelReadKey = null;
+                }
                 remember(key, around, slice);
                 // The selection may have moved on while this was being read.
                 if (generation != panelGeneration || file != target || occurrenceIndex >= target.occurrences().size()
@@ -235,6 +259,24 @@ final class PreviewController {
                 }
             });
         });
+    }
+
+    /** Stops the panel's read, unless it is the one for {@code keep}, which is still wanted. */
+    private void stopPanelRead(@Nullable String keep) {
+        CancellationToken running = panelRead;
+        if (running != null && (keep == null || !keep.equals(panelReadKey))) {
+            running.cancel();
+            panelRead = null;
+            panelReadKey = null;
+        }
+    }
+
+    private void stopDetachedRead() {
+        CancellationToken running = detachedRead;
+        if (running != null) {
+            running.cancel();
+            detachedRead = null;
+        }
     }
 
     private void remember(String key, Surroundings around, @Nullable SheetSlice slice) {
@@ -258,6 +300,7 @@ final class PreviewController {
     void detach() {
         detached = null;
         detachedGeneration++;
+        stopDetachedRead();
     }
 
     private void pushToDetached() {
@@ -295,6 +338,7 @@ final class PreviewController {
             return;
         }
         detachedGeneration++;
+        stopDetachedRead();
         detachedTimer.restart();
     }
 
@@ -314,10 +358,20 @@ final class PreviewController {
         int block = occurrence.blockIndex();
         SearchOptions run = options.get();
         String key = key(shown, occurrence, reach);
+        stopDetachedRead();
+        CancellationToken token = new CancellationToken();
+        detachedRead = token;
         reader.execute(() -> {
-            SheetSlice slice = Sheets.read(path, block, run, reach, DETACHED_CELL_BUDGET);
-            Surroundings around = slice != null ? Surroundings.NONE : Context.read(path, block, run, reach, DETACHED_BUDGET_CHARS);
+            SheetSlice slice = Sheets.read(path, block, run, reach, DETACHED_CELL_BUDGET, token);
+            Surroundings around = slice != null ? Surroundings.NONE
+                    : Context.read(path, block, run, reach, DETACHED_BUDGET_CHARS, token);
+            if (token.isCancelled()) {
+                return;
+            }
             SwingUtilities.invokeLater(() -> {
+                if (detachedRead == token) {
+                    detachedRead = null;
+                }
                 remember(key, around, slice);
                 DetachedPreview current = detached;
                 if (generation == detachedGeneration && current != null) {
@@ -328,6 +382,8 @@ final class PreviewController {
     }
 
     void shutdown() {
+        stopPanelRead(null);
+        stopDetachedRead();
         reader.shutdownNow();
     }
 }

@@ -112,6 +112,8 @@ public final class MainWindow extends JFrame {
     private final JLabel emptyTitle = Ui.heading("Zadejte složku a hledaný výraz", 15f);
     private final JLabel emptyHint = Ui.muted("");
 
+    private static final Locale CZECH = new Locale("cs", "CZ");
+
     private final DefaultListModel<ScanError> errors = new DefaultListModel<>();
     private final JPanel errorPane = Card.clear(new BorderLayout(0, 6));
 
@@ -120,6 +122,8 @@ public final class MainWindow extends JFrame {
     private volatile transient ScanProgress progress = new ScanProgress(ScanPhase.ENUMERATING, 0, 0, "");
     private final Timer drain;
     private transient @Nullable CancellationToken cancellation;
+    /** Told when a search starts, so work started ahead of it (warming up at start-up) makes way. */
+    private transient @Nullable Runnable searchStarting;
     private transient List<String> lastRoots = new ArrayList<>();
     private long totalHits;
 
@@ -541,6 +545,10 @@ public final class MainWindow extends JFrame {
         preview.show(null, 0, 0);
         updateCaption();
 
+        Runnable starting = searchStarting;
+        if (starting != null) {
+            starting.run();
+        }
         form.setSearching(true);
         progress = new ScanProgress(ScanPhase.ENUMERATING, 0, 0, "");
         status.setProgress(-1);
@@ -623,13 +631,17 @@ public final class MainWindow extends JFrame {
     private void drainTick() {
         boolean added = drainQueues();
         ScanProgress now = progress;
+        CancellationToken token = cancellation;
+        boolean stopping = token != null && token.isCancelled();
         if (now.phase() == ScanPhase.ENUMERATING) {
+            // The search runs while the walk goes on, so there is a count to show but no share of a whole yet.
             status.setProgress(-1);
-            status.setStatus("Procházím strukturu…");
+            status.setStatus(stopping ? "Zastavuji…"
+                    : now.total() == 0 ? "Procházím strukturu…"
+                    : "Hledám… prohledáno " + count(now.processed()) + " z dosud nalezených " + count(now.total()));
         } else if (now.phase() == ScanPhase.SEARCHING) {
             status.setProgress(now.percent());
-            CancellationToken token = cancellation;
-            status.setStatus(token != null && token.isCancelled() ? "Zastavuji…" : "Hledám…");
+            status.setStatus(stopping ? "Zastavuji…" : "Hledám…");
         }
         status.setCurrentFile(now.currentFile());
         if (added) {
@@ -664,6 +676,11 @@ public final class MainWindow extends JFrame {
             status.setErrors(errors.size());
         }
         return !batch.isEmpty();
+    }
+
+    /** A count as Czech writes it, thousands apart: 12 345. */
+    static String count(int value) {
+        return String.format(CZECH, "%,d", value);
     }
 
     /** Czech needs three forms; "nalezeno 1 souborů" reads as a bug. */
@@ -897,12 +914,21 @@ public final class MainWindow extends JFrame {
 
     private void runInBackground(java.util.function.Supplier<String> work, Runnable after) {
         Thread thread = new Thread(() -> {
-            String message = work.get();
-            SwingUtilities.invokeLater(() -> {
-                busy(false, "");
-                after.run();
-                showNotice(message);
-            });
+            // Whatever happens, the buttons come back: an export that failed on a class it could not load
+            // (a JAR on a lost network share) would otherwise leave them disabled for good.
+            String message = "Nepodařilo se dokončit.";
+            try {
+                message = work.get();
+            } catch (RuntimeException | Error e) {
+                message = "Nepodařilo se dokončit: " + SearchEngine.describe(e);
+            } finally {
+                String said = message;
+                SwingUtilities.invokeLater(() -> {
+                    busy(false, "");
+                    after.run();
+                    showNotice(said);
+                });
+            }
         }, "stopar-export");
         thread.setDaemon(true);
         thread.start();
@@ -953,6 +979,11 @@ public final class MainWindow extends JFrame {
     }
 
     /** Something went wrong that nothing else caught: listed with the unread files and said in a notice. */
+    /** What to run, on the event thread, whenever a search is about to start. */
+    public void onSearchStarting(Runnable action) {
+        searchStarting = action;
+    }
+
     public void showFailure(Throwable failure) {
         String message = failure.getMessage() == null ? failure.getClass().getSimpleName() : failure.getMessage();
         errors.addElement(new ScanError("Aplikace", message));
@@ -1051,22 +1082,29 @@ public final class MainWindow extends JFrame {
         }
     }
 
+    /** Always ends the application: a failure while storing state (a JAR on a lost network share) must not keep the window open. */
     private void onClose() {
-        CancellationToken token = cancellation;
-        if (token != null) {
-            token.cancel();
+        try {
+            CancellationToken token = cancellation;
+            if (token != null) {
+                token.cancel();
+            }
+            form.capture();
+            results.storeWidths();
+            boolean maximized = (getExtendedState() & Frame.MAXIMIZED_BOTH) == Frame.MAXIMIZED_BOTH;
+            settings.setWindowMaximized(maximized);
+            if (!maximized) {
+                settings.setWindowWidth(getWidth());
+                settings.setWindowHeight(getHeight());
+            }
+            settings.save();
+            preview.shutdown();
+        } finally {
+            try {
+                dispose();
+            } finally {
+                System.exit(0);
+            }
         }
-        form.capture();
-        results.storeWidths();
-        boolean maximized = (getExtendedState() & Frame.MAXIMIZED_BOTH) == Frame.MAXIMIZED_BOTH;
-        settings.setWindowMaximized(maximized);
-        if (!maximized) {
-            settings.setWindowWidth(getWidth());
-            settings.setWindowHeight(getHeight());
-        }
-        settings.save();
-        preview.shutdown();
-        dispose();
-        System.exit(0);
     }
 }

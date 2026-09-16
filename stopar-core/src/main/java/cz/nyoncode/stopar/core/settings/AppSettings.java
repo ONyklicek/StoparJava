@@ -514,8 +514,20 @@ public final class AppSettings {
             } catch (IOException e) {
                 Files.move(temporary, path, StandardCopyOption.REPLACE_EXISTING);
             }
-        } catch (Exception e) {
-            // Never fatal.
+        } catch (Exception | LinkageError e) {
+            // Never fatal, not even when a class saving needs can no longer be loaded from the JAR.
+        }
+    }
+
+    /**
+     * Loads the classes saving needs while the application's JAR is still reachable. Started from a
+     * network share that goes away later, the first save on closing would otherwise fail on them.
+     */
+    public void prepareSaving() {
+        try {
+            Json.write(toMap());
+        } catch (RuntimeException e) {
+            // Saving itself stays defensive.
         }
     }
 

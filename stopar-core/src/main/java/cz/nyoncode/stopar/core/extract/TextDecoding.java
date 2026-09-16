@@ -4,13 +4,8 @@ import cz.nyoncode.stopar.core.annotation.Immutable;
 import cz.nyoncode.stopar.core.io.RandomInput;
 import cz.nyoncode.stopar.core.util.Charsets;
 
-import java.io.BufferedReader;
 import java.io.IOException;
-import java.io.InputStream;
-import java.io.InputStreamReader;
 import java.io.Reader;
-import java.nio.ByteBuffer;
-import java.nio.charset.CharacterCodingException;
 import java.nio.charset.Charset;
 import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
@@ -67,26 +62,75 @@ final class TextDecoding {
             }
         }
 
-        try {
-            StandardCharsets.UTF_8.newDecoder()
-                    .onMalformedInput(CodingErrorAction.REPORT)
-                    .onUnmappableCharacter(CodingErrorAction.REPORT)
-                    .decode(ByteBuffer.wrap(probe, 0, length));
-            return new TextDecoding(StandardCharsets.UTF_8, 0);
-        } catch (CharacterCodingException e) {
-            return new TextDecoding(Charsets.ANSI, 0);
+        return new TextDecoding(isUtf8(probe, length) ? StandardCharsets.UTF_8 : Charsets.ANSI, 0);
+    }
+
+    /**
+     * Whether the bytes are well-formed UTF-8, by the rules the JDK's strict decoder applies: no overlong
+     * forms, no surrogates, nothing past U+10FFFF, no sequence cut off at the end. Checked on the bytes
+     * rather than by decoding them: decoding 64 kB into characters only to throw them away was a fifth
+     * of searching a folder of small text files.
+     */
+    static boolean isUtf8(byte[] bytes, int length) {
+        int i = 0;
+        while (i < length) {
+            int b = bytes[i] & 0xFF;
+            if (b < 0x80) {
+                i++;
+                continue;
+            }
+            int count;
+            int min2 = 0x80;
+            int max2 = 0xBF;
+            if (b >= 0xC2 && b <= 0xDF) {
+                count = 1;
+            } else if (b >= 0xE0 && b <= 0xEF) {
+                count = 2;
+                if (b == 0xE0) {
+                    min2 = 0xA0;
+                } else if (b == 0xED) {
+                    max2 = 0x9F;
+                }
+            } else if (b >= 0xF0 && b <= 0xF4) {
+                count = 3;
+                if (b == 0xF0) {
+                    min2 = 0x90;
+                } else if (b == 0xF4) {
+                    max2 = 0x8F;
+                }
+            } else {
+                return false;
+            }
+            // A sequence cut off by the end is malformed too.
+            if (i + count >= length) {
+                return false;
+            }
+            int second = bytes[i + 1] & 0xFF;
+            if (second < min2 || second > max2) {
+                return false;
+            }
+            for (int k = 2; k <= count; k++) {
+                if ((bytes[i + k] & 0xC0) != 0x80) {
+                    return false;
+                }
+            }
+            i += count + 1;
         }
+        return true;
     }
 
     Charset charset() {
         return charset;
     }
 
-    /** A reader over the whole input past the byte-order mark. Closing it leaves the input open. */
+    /**
+     * A reader over the whole input past the byte-order mark. Closing it leaves the input open. Callers
+     * read it in chunks of their own, so it is not buffered again: a 64 kB buffer per file was most of
+     * the cost of searching a folder of small text files.
+     */
     Reader open(RandomInput input) throws IOException {
-        InputStream stream = input.stream(bomLength, input.length() - bomLength);
-        return new BufferedReader(new InputStreamReader(stream, charset.newDecoder()
+        return new DecodingReader(input, bomLength, input.length(), charset.newDecoder()
                 .onMalformedInput(CodingErrorAction.REPLACE)
-                .onUnmappableCharacter(CodingErrorAction.REPLACE)), 65536);
+                .onUnmappableCharacter(CodingErrorAction.REPLACE));
     }
 }

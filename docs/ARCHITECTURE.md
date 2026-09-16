@@ -32,9 +32,11 @@ Cílová platforma je Java 8. Moduly nejsou JPMS moduly a vše běží na class 
 ## Tok dat
 
 ```
-složky ─► SearchEngine.enumerate ─► seznam souborů (determinovaný průběh)
+složky ─► FolderWalk (až 8 vláken, atributy z výpisu složky)
                 │
-                ▼  vlákna (MaxDegreeOfParallelism)
+                ▼  fronta bez zámku, nejvýš ~10 000 čekajících souborů
+                │
+                ▼  vlákna (MaxDegreeOfParallelism), hledají už během procházení
          Extractors.extract ─► BlockSink ─► TextMatcher ─► FileResult (Occurrence + BlockIndex)
                                                      │
                      okno (fronta + Timer 200 ms) ◄──┘
@@ -42,6 +44,16 @@ složky ─► SearchEngine.enumerate ─► seznam souborů (determinovaný pr�
             náhled: Context.read / Sheets.read (znovu čte soubor podle BlockIndex)
 ```
 
+* **Procházení a hledání běží zároveň** ([SEARCH.md](SEARCH.md)). Na síťovém disku s miliony
+  souborů přijdou první nálezy hned a paměť nezávisí na velikosti stromu. Velikost, data i příznak
+  skrytý/systémový bere `FolderWalk` z výpisu složky (`Files.walkFileTree` s hloubkou 1), takže se
+  na soubor neptá znovu — na síti je každý takový dotaz cesta tam a zpět. Složka se přečte celá
+  a zavře dřív, než se otevře cokoli pod ní. Ukazatel průběhu zná celkový počet až po projití stromu.
+* **Soubory se neblokují** ([FILE-READING.md](FILE-READING.md)). `FileInput` soubor otevře, přečte
+  a zavře; velký čte po 8MB kusech, každý s vlastním otevřením, a pozná, když se soubor mezi kusy změnil.
+* **Zahřátí při startu** ([SEARCH.md](SEARCH.md#zahřátí-při-startu)). `Warmup` od úvodní obrazovky
+  až 2 s čte vzorové dokumenty, aby první hledání neběželo na nezkompilovaném kódu; skončí, když začne
+  hledání.
 * **Bloky se posílají, ne vracejí.** Java nemá generátory, čtečky proto volají `BlockSink`.
   Pořadí bloků je pro stejný soubor vždy stejné — náhled se k bloku vrací podle jeho čísla.
 * **Zrušení** jde přes `CancellationToken` a `CancelledException`, kontroluje se u každého bloku.
@@ -50,6 +62,11 @@ složky ─► SearchEngine.enumerate ─► seznam souborů (determinovaný pr�
   výrazům limit dát neumí, ale čtou vstup po znacích.
 * **Unicode.** Výrazy běží s `UNICODE_CHARACTER_CLASS`, aby `\w` a `\b` znaly česká písmena.
   Bílé znaky se posuzují jako v .NET (včetně pevné mezery, kterou se dělí tisíce).
+
+Podrobně:
+
+* [SEARCH.md](SEARCH.md) — procházení složek, fronta, vlákna, průběh a měření.
+* [FILE-READING.md](FILE-READING.md) — čtení souborů bez blokování, kusy, zamčené soubory, náhled.
 
 ## Rozdíly proti původní aplikaci
 

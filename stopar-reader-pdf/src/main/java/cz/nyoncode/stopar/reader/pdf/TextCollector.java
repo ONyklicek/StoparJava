@@ -37,6 +37,8 @@ final class TextCollector {
     private final double[] recentY = new double[RECENT];
     private int recentCount;
     private int recentNext;
+    /** The rightmost remembered glyph: text running left to right is past it, and needs no closer look. */
+    private double recentMaxX = Double.NEGATIVE_INFINITY;
 
     /**
      * One glyph.
@@ -179,6 +181,9 @@ final class TextCollector {
 
     private boolean isDuplicate(String text, double x, double y, double size) {
         double tolerance = DUPLICATE * size;
+        if (x - recentMaxX >= tolerance) {
+            return false;
+        }
         for (int i = 0; i < recentCount; i++) {
             if (Math.abs(recentX[i] - x) < tolerance && Math.abs(recentY[i] - y) < tolerance
                     && text.equals(recentText[i])) {
@@ -189,10 +194,19 @@ final class TextCollector {
     }
 
     private void remember(String text, double x, double y) {
+        boolean evictsMax = recentCount == RECENT && recentX[recentNext] >= recentMaxX;
         recentText[recentNext] = text;
         recentX[recentNext] = x;
         recentY[recentNext] = y;
         recentNext = (recentNext + 1) % RECENT;
         recentCount = Math.min(RECENT, recentCount + 1);
+        if (evictsMax) {
+            recentMaxX = Double.NEGATIVE_INFINITY;
+            for (int i = 0; i < recentCount; i++) {
+                recentMaxX = Math.max(recentMaxX, recentX[i]);
+            }
+        } else {
+            recentMaxX = Math.max(recentMaxX, x);
+        }
     }
 }

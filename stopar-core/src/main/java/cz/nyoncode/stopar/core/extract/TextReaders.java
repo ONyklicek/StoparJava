@@ -187,41 +187,68 @@ public final class TextReaders implements DocumentReader {
     /**
      * Every line of the file, blanks included, produced as the input goes past. Handles all three line
      * endings and joins a CR/LF pair split across two reads.
+     *
+     * <p>Most files a search opens are a few kilobytes, and a line almost always ends inside the chunk it
+     * began in: the chunk is sized to the file, and such a line becomes a string straight from it. Only
+     * a line that runs on into the next chunk goes through the builder.
      */
     static void rawLines(RandomInput input, Consumer<String> lines) throws IOException {
         TextDecoding decoding = TextDecoding.detect(input);
         try (Reader reader = decoding.open(input)) {
-            char[] chunk = new char[16384];
+            char[] chunk = new char[chunkSize(input)];
             StringBuilder line = new StringBuilder();
             boolean afterCarriageReturn = false;
-            while (true) {
-                int read = reader.read(chunk, 0, chunk.length);
-                if (read <= 0) {
-                    break;
-                }
-                for (int i = 0; i < read; i++) {
+            int read;
+            while ((read = reader.read(chunk, 0, chunk.length)) > 0) {
+                int start = afterCarriageReturn && chunk[0] == '\n' ? 1 : 0;
+                afterCarriageReturn = false;
+                for (int i = start; i < read; i++) {
                     char c = chunk[i];
-                    if (c == '\n' && afterCarriageReturn) {
-                        afterCarriageReturn = false;
+                    if (c != '\n' && c != '\r') {
                         continue;
                     }
-                    afterCarriageReturn = c == '\r';
-                    if (c == '\n' || c == '\r') {
-                        lines.accept(line.toString());
-                        line.setLength(0);
-                        continue;
-                    }
-                    line.append(c);
-                    if (line.length() >= MAX_LINE_CHARS) {
+                    if (line.length() == 0 && i - start < MAX_LINE_CHARS) {
+                        lines.accept(new String(chunk, start, i - start));
+                    } else {
+                        append(line, chunk, start, i, lines);
                         lines.accept(line.toString());
                         line.setLength(0);
                     }
+                    if (c == '\r') {
+                        if (i + 1 < read) {
+                            if (chunk[i + 1] == '\n') {
+                                i++;
+                            }
+                        } else {
+                            afterCarriageReturn = true;
+                        }
+                    }
+                    start = i + 1;
                 }
+                append(line, chunk, start, read, lines);
             }
             if (line.length() > 0) {
                 lines.accept(line.toString());
             }
         }
+    }
+
+    /** Appends a run of characters, handing a line on each time it reaches {@link #MAX_LINE_CHARS}. */
+    private static void append(StringBuilder line, char[] chunk, int from, int to, Consumer<String> lines) {
+        while (from < to) {
+            int count = Math.min(MAX_LINE_CHARS - line.length(), to - from);
+            line.append(chunk, from, count);
+            from += count;
+            if (line.length() >= MAX_LINE_CHARS) {
+                lines.accept(line.toString());
+                line.setLength(0);
+            }
+        }
+    }
+
+    /** No more characters than the file has bytes, and never more than 16 kB at a time. */
+    private static int chunkSize(RandomInput input) throws IOException {
+        return (int) Math.max(16, Math.min(16384, input.length() + 1));
     }
 
     static void textLines(RandomInput input, BlockSink sink) throws IOException {
@@ -268,7 +295,7 @@ public final class TextReaders implements DocumentReader {
         TextDecoding decoding = TextDecoding.detect(input);
 
         try (Reader reader = decoding.open(input)) {
-            char[] chunk = new char[16384];
+            char[] chunk = new char[chunkSize(input)];
             StringBuilder text = new StringBuilder();
             StringBuilder tag = new StringBuilder();
             int number = 1;

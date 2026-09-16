@@ -10,9 +10,12 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -23,6 +26,21 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 class ConventionsTest {
 
     private static final Path SOURCES = Paths.get("src", "main", "java");
+
+    /**
+     * Ways of opening a file for reading that keep it open for as long as the reading goes on, or that do
+     * not share deleting on Windows. Whatever reads a user's file goes through {@code FileInput}, which
+     * holds nothing between reads. {@code Files.readAllBytes} opens, reads and closes, and may stay.
+     */
+    private static final Pattern HOLDS_A_FILE = Pattern.compile(
+            "new\\s+(?:[\\w.]+\\.)?(FileInputStream|FileReader|RandomAccessFile|ZipFile|JarFile)\\s*\\("
+                    + "|FileChannel\\.open\\s*\\(|Files\\.(newInputStream|newByteChannel|newBufferedReader|lines)\\s*\\(");
+
+    /**
+     * Where opening a file directly is the point: {@code FileInput} itself, and the class that makes
+     * Windows refuse a scratch file on purpose to learn how it words the refusal.
+     */
+    private static final Set<String> OPENS_FILES = new TreeSet<>(Arrays.asList("FileInput.java", "WindowsErrors.java"));
 
     /** Every folder that holds at least one class. */
     private static Set<Path> packages() throws IOException {
@@ -55,5 +73,26 @@ class ConventionsTest {
             }
         }
         assertEquals(Lists.of(), missing);
+    }
+
+    @Test
+    @DisplayName("Files are opened for reading only through FileInput")
+    void filesAreOpenedOnlyThroughFileInput() throws IOException {
+        List<String> violations = new ArrayList<>();
+        try (Stream<Path> walk = Files.walk(SOURCES)) {
+            for (Path source : walk.filter(p -> p.toString().endsWith(".java")).sorted().collect(Collectors.toList())) {
+                if (OPENS_FILES.contains(source.getFileName().toString())) {
+                    continue;
+                }
+                List<String> lines = Files.readAllLines(source, StandardCharsets.UTF_8);
+                for (int i = 0; i < lines.size(); i++) {
+                    Matcher matcher = HOLDS_A_FILE.matcher(lines.get(i));
+                    if (matcher.find()) {
+                        violations.add(SOURCES.relativize(source) + ":" + (i + 1) + ": " + matcher.group());
+                    }
+                }
+            }
+        }
+        assertEquals(Lists.of(), violations);
     }
 }

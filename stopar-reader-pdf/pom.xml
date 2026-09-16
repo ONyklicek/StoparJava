@@ -7,7 +7,7 @@
     <parent>
         <groupId>cz.nyoncode.stopar</groupId>
         <artifactId>stopar-parent</artifactId>
-        <version>0.1.0</version>
+        <version>${revision}</version>
     </parent>
 
     <artifactId>stopar-reader-pdf</artifactId>

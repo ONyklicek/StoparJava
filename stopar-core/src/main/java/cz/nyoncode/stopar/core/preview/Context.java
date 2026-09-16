@@ -7,6 +7,7 @@ import cz.nyoncode.stopar.core.io.FileInput;
 import cz.nyoncode.stopar.core.io.RandomInput;
 import cz.nyoncode.stopar.core.model.TextBlock;
 import cz.nyoncode.stopar.core.search.SearchOptions;
+import cz.nyoncode.stopar.core.util.CancellationToken;
 import cz.nyoncode.stopar.core.util.CancelledException;
 import cz.nyoncode.stopar.core.util.FileNames;
 
@@ -47,14 +48,32 @@ public final class Context {
         return read(Extractors.standard(), path, blockIndex, options, radius, maxChars);
     }
 
+    /** The panel's read, which the next row can stop. */
+    public static Surroundings read(String path, int blockIndex, SearchOptions options, CancellationToken token) {
+        return read(Extractors.standard(), path, blockIndex, options, DEFAULT_RADIUS, NO_BUDGET, token);
+    }
+
+    public static Surroundings read(String path, int blockIndex, SearchOptions options, int radius, int maxChars,
+                                    CancellationToken token) {
+        return read(Extractors.standard(), path, blockIndex, options, radius, maxChars, token);
+    }
+
+    public static Surroundings read(Extractors extractors, String path, int blockIndex, SearchOptions options,
+                                    int radius, int maxChars) {
+        return read(extractors, path, blockIndex, options, radius, maxChars, CancellationToken.none());
+    }
+
     /**
      * The blocks around {@code blockIndex}. Returns nothing rather than throwing: a file that moved,
      * changed or cannot be reopened simply has no surroundings. {@code maxChars} keeps a wide window
      * honest about memory; what did not fit is reported through {@link Surroundings#truncated()}.
+     *
+     * <p>A cancelled {@code token} stops the read at the next block and returns nothing, never the
+     * part read so far: half a neighbourhood must not be remembered as the whole of it.
      */
     public static Surroundings read(Extractors extractors, String path, int blockIndex, SearchOptions options,
-                                    int radius, int maxChars) {
-        if (blockIndex < 0) {
+                                    int radius, int maxChars, CancellationToken token) {
+        if (blockIndex < 0 || token.isCancelled()) {
             return Surroundings.NONE;
         }
         String extension = FileNames.lowerExtension(FileNames.name(path));
@@ -76,7 +95,8 @@ public final class Context {
 
         try (RandomInput input = new FileInput(Paths.get(path))) {
             try {
-                extractors.extract(extension, input, ReadContext.of(options, extractors), (location, text) -> {
+                extractors.extract(extension, input, ReadContext.of(options, extractors).withToken(token), (location, text) -> {
+                    token.throwIfCancelled();
                     TextBlock block = new TextBlock(location, text);
                     if (index[0] < blockIndex) {
                         before.addLast(block);
@@ -100,9 +120,12 @@ public final class Context {
                     index[0]++;
                 });
             } catch (CancelledException e) {
-                // read as far as wanted
+                // read as far as wanted, or stopped
             }
         } catch (Exception | StackOverflowError e) {
+            return Surroundings.NONE;
+        }
+        if (token.isCancelled()) {
             return Surroundings.NONE;
         }
 
