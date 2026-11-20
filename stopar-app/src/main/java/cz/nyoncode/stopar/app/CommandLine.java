@@ -192,15 +192,36 @@ final class CommandLine {
 
     private static String describe(FileResult result, boolean pathsOnly) {
         if (pathsOnly) {
-            return result.fullPath();
+            return printable(result.fullPath());
         }
         Hit hit = result.firstHit();
-        StringBuilder line = new StringBuilder(result.fullPath());
+        StringBuilder line = new StringBuilder(printable(result.fullPath()));
         line.append('\t').append(result.hitCount());
         if (hit != null) {
-            line.append('\t').append(hit.location()).append('\t').append(hit.preview().replace('\t', ' '));
+            line.append('\t').append(printable(hit.location())).append('\t').append(printable(hit.preview()));
         }
         return line.toString();
+    }
+
+    /**
+     * No control characters on the terminal: a sheet name or a file name with an escape sequence in it
+     * could otherwise move the cursor, retitle the window or rewrite what was printed above. A tab
+     * becomes a space, so the columns stay columns.
+     */
+    static String printable(String text) {
+        StringBuilder sb = null;
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            boolean control = c < 0x20 || c == 0x7F || (c >= 0x80 && c <= 0x9F);
+            if (control && sb == null) {
+                sb = new StringBuilder(text.length());
+                sb.append(text, 0, i);
+            }
+            if (sb != null) {
+                sb.append(!control ? c : c == '\t' ? ' ' : '\uFFFD');
+            }
+        }
+        return sb == null ? text : sb.toString();
     }
 
     private boolean save(Request request, List<FileResult> results) {

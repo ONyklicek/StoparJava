@@ -19,7 +19,14 @@ public final class Desktops {
     private static final Set<String> EXECUTABLE = new HashSet<>(Arrays.asList(
             ".exe", ".com", ".bat", ".cmd", ".ps1", ".psm1", ".vbs", ".vbe", ".js", ".jse", ".wsf", ".wsh", ".msi",
             ".msp", ".scr", ".cpl", ".hta", ".reg", ".lnk", ".pif", ".jar", ".msc", ".gadget", ".application",
-            ".sh", ".command", ".app"));
+            ".sh", ".command", ".app",
+            // Windows: shortcuts and containers that run or mount something
+            ".url", ".scf", ".settingcontent-ms", ".appref-ms", ".library-ms", ".chm", ".iso", ".img", ".vhd",
+            ".vhdx", ".xll", ".inf", ".sct", ".wsc", ".diagcab", ".jnlp", ".py", ".pyw", ".ps1xml", ".psd1",
+            ".cpl", ".ws", ".msix", ".appx", ".appxbundle",
+            // macOS and Linux
+            ".terminal", ".workflow", ".pkg", ".scpt", ".applescript", ".webloc", ".inetloc", ".desktop",
+            ".appimage", ".run"));
 
     private static final String OS = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
 
@@ -28,7 +35,22 @@ public final class Desktops {
 
     public static boolean isExecutable(String path) {
         int dot = path.lastIndexOf('.');
-        return dot >= 0 && EXECUTABLE.contains(path.substring(dot).toLowerCase(Locale.ROOT));
+        int slash = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'));
+        if (dot > slash && EXECUTABLE.contains(path.substring(dot).toLowerCase(Locale.ROOT))) {
+            return true;
+        }
+        // Outside Windows a file without an extension that is marked executable opens in the terminal and
+        // runs. With an extension it opens in the application for that extension, executable bit or not —
+        // and on shares and FAT disks every file carries the bit, so asking then would only teach clicking Yes.
+        if (dot <= slash && !OS.contains("win")) {
+            try {
+                java.nio.file.Path file = java.nio.file.Paths.get(path);
+                return java.nio.file.Files.isRegularFile(file) && java.nio.file.Files.isExecutable(file);
+            } catch (RuntimeException e) {
+                return false;
+            }
+        }
+        return false;
     }
 
     /** Opens the file in the application that belongs to it. */

@@ -238,8 +238,8 @@ public final class LogWindow extends JFrame {
     // ---------------------------------------------------------------- layout
 
     private JComponent header(Path path) {
-        JLabel name = Ui.heading(path.getFileName() == null ? path.toString() : path.getFileName().toString(), 15f);
-        JLabel where = new Ui.ThemedLabel(path.toAbsolutePath().toString(), () -> Theme.palette().faint);
+        JLabel name = Ui.heading(Ui.plain(path.getFileName() == null ? path.toString() : path.getFileName().toString()), 15f);
+        JLabel where = new Ui.ThemedLabel(Ui.plain(path.toAbsolutePath().toString()), () -> Theme.palette().faint);
         where.setFont(Fonts.mono(11f));
         JPanel title = Card.clear(null);
         title.setLayout(new javax.swing.BoxLayout(title, javax.swing.BoxLayout.Y_AXIS));

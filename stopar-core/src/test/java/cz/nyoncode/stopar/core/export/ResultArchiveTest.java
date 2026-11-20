@@ -478,4 +478,44 @@ class ResultArchiveTest {
         assertEquals(1, report.skipped().size());
         assertTrue(report.skipped().get(0).reason().contains("poškozený"), report.skipped().get(0).reason());
     }
+
+    @Test
+    @DisplayName("Windows device names, trailing dots and overlong names are made safe to unpack")
+    void namesSafeOnWindows() {
+        assertEquals("f/_CON", ResultArchive.join("f", "CON"));
+        assertEquals("f/_nul.txt", ResultArchive.join("f", "nul.txt"));
+        assertEquals("f/_COM1.log", ResultArchive.join("f", "COM1.log"));
+        assertEquals("f/console.txt", ResultArchive.join("f", "console.txt"));
+        assertEquals("f/a", ResultArchive.join("f", "a. . "));
+        StringBuilder longName = new StringBuilder();
+        for (int i = 0; i < 300; i++) {
+            longName.append('x');
+        }
+        String joined = ResultArchive.join("f", longName + ".docx");
+        assertTrue(joined.endsWith(".docx") && joined.length() <= "f/".length() + 200, joined);
+    }
+
+    @Test
+    @DisplayName("A file in an archive over the search's size limit is not unpacked into the export")
+    void entriesOverTheLimitAreLeftOut() throws IOException {
+        Path root = temp.resolve("Zakazky");
+        Path backup = root.resolve("zaloha.zip");
+        StringBuilder big = new StringBuilder();
+        for (int i = 0; i < 2 * 1024 * 1024; i++) {
+            big.append('0');
+        }
+        zip(backup, "velky.bin", big.toString(), "maly.txt", "zakazka");
+        SearchOptions search = new SearchOptions();
+        search.setRoots(roots(root));
+        search.setQuery("zakazka");
+        search.setMaxFileSizeMb(1);
+
+        ResultArchive.Report report = ResultArchive.write(temp.resolve("nalezy.zip"),
+                Collections.singletonList(archiveResult(backup, "velky.bin", "maly.txt")), roots(root), false, false,
+                true, search, CancellationToken.none(), SILENT);
+
+        assertEquals(1, report.files());
+        assertEquals(1, report.skipped().size());
+        assertTrue(report.skipped().get(0).reason().contains("limit hledání"), report.skipped().get(0).reason());
+    }
 }

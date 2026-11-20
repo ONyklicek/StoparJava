@@ -197,7 +197,7 @@ final class PreviewPane extends JPanel {
     }
 
     void showFile(@Nullable FileResult file) {
-        fileName.setText(file == null ? "" : file.fileName());
+        fileName.setText(file == null ? "" : Ui.plain(file.fileName()));
         fileName.setToolTipText(file == null ? null : file.fullPath());
         folderText = file == null ? "" : file.folder();
         folder.setToolTipText(file == null ? null : file.folder());
@@ -237,7 +237,7 @@ final class PreviewPane extends JPanel {
         if (occurrences.size() > 1) {
             for (int i = 0; i < occurrences.size(); i++) {
                 int index = i;
-                JButton chip = Ui.button(occurrences.get(i).caption(), FlatButtonUI.CHIP, e -> onJump.accept(index));
+                JButton chip = Ui.button(Ui.plain(occurrences.get(i).caption()), FlatButtonUI.CHIP, e -> onJump.accept(index));
                 chip.setFont(Fonts.mono(11f));
                 jumps.add(chip);
             }

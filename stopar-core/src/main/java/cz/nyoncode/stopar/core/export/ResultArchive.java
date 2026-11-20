@@ -146,7 +146,8 @@ public final class ResultArchive {
 
                     List<String> entries = entriesOnly(result);
                     if (!entries.isEmpty()) {
-                        Packed taken = packEntries(zip, result, entries, roots, tops, used, buffer, token, skipped, packedFrom);
+                        Packed taken = packEntries(zip, result, entries, roots, tops, used, buffer, token, skipped, packedFrom,
+                                search == null ? Long.MAX_VALUE : search.getMaxFileSizeBytes());
                         packed += taken.files;
                         bytes += taken.bytes;
                         continue;
@@ -238,7 +239,8 @@ public final class ResultArchive {
     /** Takes the matched files out of the archive into {@code <archive name> (zip)/<path inside>}. */
     private static Packed packEntries(ZipOutputStream zip, FileResult result, List<String> entries, List<String> roots,
                                       Map<String, String> tops, Set<String> used, byte[] buffer, CancellationToken token,
-                                      List<ScanError> skipped, List<String[]> packedFrom) throws IOException {
+                                      List<ScanError> skipped, List<String[]> packedFrom,
+                                      long maxEntryBytes) throws IOException {
         Packed packed = new Packed();
         Path source = Paths.get(result.fullPath());
         String folder = archiveFolder(entryName(result.fullPath(), roots, tops));
@@ -268,6 +270,13 @@ public final class ResultArchive {
                 ZipArchive.Entry inside = archive.entry(path);
                 if (inside == null) {
                     skipped.add(new ScanError(origin, "Soubor v archivu už není."));
+                    continue;
+                }
+                // A name can match on an entry the search never read because of its size; unpacking it
+                // could be a 50 GB run of zeros packed into a few megabytes.
+                if (inside.size() > maxEntryBytes) {
+                    skipped.add(new ScanError(origin, "Soubor v archivu je větší než " + (maxEntryBytes >> 20)
+                            + " MB (limit hledání), nezabalil se."));
                     continue;
                 }
                 InputStream in;
@@ -453,8 +462,37 @@ public final class ResultArchive {
         String result = Texts.trim(sb.toString());
         // Windows drops trailing dots and spaces, so "..." or ".. ." would be read as a step up: never
         // let a segment of nothing but dots through, whatever else a name inside an archive tries.
-        return result.isEmpty() || isOnlyDots(result) ? "_" : result;
+        if (result.isEmpty() || isOnlyDots(result)) {
+            return "_";
+        }
+        // "a." and "a" are one name to Windows; the trailing dot would make two entries collide on unpacking.
+        int end = result.length();
+        while (end > 0 && (result.charAt(end - 1) == '.' || result.charAt(end - 1) == ' ')) {
+            end--;
+        }
+        result = result.substring(0, end);
+        // CON, NUL, COM1 … are devices, not files, even as CON.txt.
+        int dot = result.indexOf('.');
+        String stem = (dot < 0 ? result : result.substring(0, dot)).toUpperCase(java.util.Locale.ROOT);
+        if (RESERVED.contains(stem)) {
+            result = "_" + result;
+        }
+        // Longer than a file system takes: cut in the middle, the extension kept.
+        if (result.length() > MAX_SEGMENT) {
+            int ext = result.lastIndexOf('.');
+            String extension = ext > 0 && result.length() - ext <= 16 ? result.substring(ext) : "";
+            result = result.substring(0, MAX_SEGMENT - extension.length()) + extension;
+        }
+        return result;
     }
+
+    /** Names Windows keeps for devices. */
+    private static final Set<String> RESERVED = new HashSet<>(java.util.Arrays.asList(
+            "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+            "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9", "CONIN$", "CONOUT$"));
+
+    /** Below the 255 a segment may have, with room for a " (2)" when two names meet. */
+    private static final int MAX_SEGMENT = 200;
 
     /**
      * A segment that means "this folder" or "the folder above" — also once trimmed, as {@code " .."}

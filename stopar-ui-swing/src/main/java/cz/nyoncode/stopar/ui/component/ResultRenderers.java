@@ -8,6 +8,7 @@ import cz.nyoncode.stopar.ui.theme.Contrast;
 import cz.nyoncode.stopar.ui.theme.Fonts;
 import cz.nyoncode.stopar.ui.theme.Palette;
 import cz.nyoncode.stopar.ui.theme.Theme;
+import cz.nyoncode.stopar.ui.util.Ui;
 
 import javax.swing.JComponent;
 import javax.swing.JTable;
@@ -66,7 +67,7 @@ public final class ResultRenderers {
                 tooltip = result.fullPath();
             } else if (result != null && kind == Kind.FIRST) {
                 Hit hit = result.firstHit();
-                tooltip = hit == null ? result.nameOnlyNote() : hit.location() + ": " + hit.preview();
+                tooltip = Ui.plain(hit == null ? result.nameOnlyNote() : hit.location() + ": " + hit.preview());
             }
             setToolTipText(tooltip);
             return this;

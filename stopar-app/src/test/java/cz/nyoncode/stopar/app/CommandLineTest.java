@@ -84,4 +84,12 @@ class CommandLineTest {
         assertEquals(CommandLine.FOUND, run("--napoveda"));
         assertTrue(out.toString().contains("--slozka"));
     }
+
+    @Test
+    @DisplayName("Escape sequences from a file never reach the terminal")
+    void controlCharactersAreNotPrinted() {
+        assertEquals("List\uFFFD]0;pwned\uFFFD!A1", CommandLine.printable("List\u001B]0;pwned\u0007!A1"));
+        assertEquals("a b", CommandLine.printable("a\tb"));
+        assertEquals("Řádek 5", CommandLine.printable("Řádek 5"));
+    }
 }
