@@ -58,21 +58,28 @@ public final class ZipReader implements DocumentReader {
         for (ZipArchive.Entry entry : zip.entries()) {
             context.token().throwIfCancelled();
             String name = entry.name();
+            String path = entry.fullName();
 
             // A folder inside the archive, not a file.
-            if (entry.size() == 0 && name.isEmpty()) {
+            if (name.isEmpty() || entry.isDirectory()) {
                 continue;
+            }
+
+            // The name of an entry is a name like any other, and it can be read even where the content
+            // cannot: a locked entry, one over the size limit, an archive inside the archive.
+            if (context.mode() != SearchMode.CONTENT) {
+                sink.accept(Locations.inArchive(path) + Locations.FILE_NAME, name);
             }
 
             if (entry.isEncrypted()) {
                 // Reading it hands back the encrypted bytes: nonsense that would answer searches it should not.
-                context.notice().skipped("Soubor „" + name + "“ v archivu je chráněný heslem, přečíst ho nejde.",
+                context.notice().skipped("Soubor „" + path + "“ v archivu je chráněný heslem, přečíst ho nejde.",
                         SkipReason.UNREADABLE);
                 continue;
             }
 
             if (entry.size() > context.maxFileSizeBytes()) {
-                context.notice().skipped("Soubor „" + name + "“ v archivu je větší než " + context.maxFileSizeMb()
+                context.notice().skipped("Soubor „" + path + "“ v archivu je větší než " + context.maxFileSizeMb()
                         + " MB, dovnitř se nedívalo.", SkipReason.TOO_BIG);
                 continue;
             }
@@ -86,14 +93,9 @@ public final class ZipReader implements DocumentReader {
             // One level deep. Not looking is a decision, and a decision the user never hears about is
             // indistinguishable from a program that looked and found nothing.
             if (".zip".equals(entryExtension)) {
-                context.notice().skipped("Archiv „" + name + "“ je uvnitř jiného archivu; hlouběji se nehledá.",
+                context.notice().skipped("Archiv „" + path + "“ je uvnitř jiného archivu; hlouběji se nehledá.",
                         SkipReason.UNREADABLE);
                 continue;
-            }
-
-            // The name of an entry is a name like any other.
-            if (context.mode() != SearchMode.CONTENT) {
-                sink.accept("[zip] " + name + " → " + Locations.FILE_NAME, name);
             }
 
             byte[] bytes;
@@ -107,7 +109,7 @@ public final class ZipReader implements DocumentReader {
             List<TextBlock> blocks = new ArrayList<>();
             try {
                 context.extractors().extract(entryExtension, new BytesInput(bytes), context,
-                        BlockSink.into(blocks).prefixed("[zip] " + name + " → "));
+                        BlockSink.into(blocks).prefixed(Locations.inArchive(path)));
             } catch (CancelledException e) {
                 throw e;
             } catch (IOException | RuntimeException e) {

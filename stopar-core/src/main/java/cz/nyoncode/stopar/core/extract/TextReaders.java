@@ -4,6 +4,7 @@ import cz.nyoncode.stopar.core.annotation.ThreadSafe;
 import cz.nyoncode.stopar.core.io.RandomInput;
 import cz.nyoncode.stopar.core.util.Charsets;
 import cz.nyoncode.stopar.core.util.Chars;
+import cz.nyoncode.stopar.core.text.Syntax;
 import cz.nyoncode.stopar.core.util.Lists;
 import cz.nyoncode.stopar.core.util.Texts;
 
@@ -37,14 +38,14 @@ public final class TextReaders implements DocumentReader {
             // documents and data
             ".txt", ".csv", ".tsv", ".log", ".md", ".json", ".jsonl", ".ndjson", ".sql",
             // configuration
-            ".ini", ".cfg", ".conf", ".config", ".properties", ".yml", ".yaml", ".toml", ".env",
+            ".ini", ".cfg", ".conf", ".properties", ".yml", ".yaml", ".toml", ".env", ".out", ".err", ".dtd",
             // web and scripting
             ".php", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".css", ".scss", ".less",
             ".py", ".rb", ".pl", ".lua", ".sh", ".ps1", ".psm1", ".bat", ".cmd",
             // compiled languages
             ".cs", ".vb", ".java", ".kt", ".go", ".rs", ".swift", ".c", ".h", ".cpp", ".hpp",
             // project and build files
-            ".csproj", ".vbproj", ".sln", ".props", ".targets", ".gradle", ".gradle.kts",
+            ".sln", ".gradle", ".gradle.kts",
             ".cmake", ".make", ".mk", ".gemspec", ".podspec", ".cabal",
             // more languages
             ".kts", ".scala", ".clj", ".cljs", ".ex", ".exs", ".erl", ".dart", ".r", ".jl",
@@ -61,20 +62,20 @@ public final class TextReaders implements DocumentReader {
 
     /** Read through the tag stripper, so the markup itself does not end up in previews. */
     public static final List<String> MARKUP = Lists.of(
-            ".htm", ".html", ".xhtml", ".xml", ".svg", ".vue", ".svelte", ".astro",
+            ".htm", ".html", ".xhtml", ".svg", ".vue", ".svelte", ".astro",
             ".jsp", ".asp", ".aspx", ".cshtml", ".razor", ".phtml",
-            ".twig", ".erb", ".haml", ".pug", ".hbs", ".mustache", ".ejs", ".tpl",
-            ".xaml", ".axaml", ".resx", ".plist", ".storyboard", ".xib");
+            ".twig", ".erb", ".haml", ".pug", ".hbs", ".mustache", ".ejs", ".tpl");
+
+    /**
+     * XML that holds data rather than a page: exports, configuration, project files. Read line by line
+     * as it is written, element names and attributes included, with entities decoded — whoever searches
+     * a web.config for {@code connectionString} means the attribute, and an invoice for "Novák &amp; syn"
+     * means the text. Locations are the real line numbers, so the preview can show the lines themselves.
+     */
+    public static final List<String> XML = Lists.copyOf(Syntax.xmlExtensions());
 
     /** Binary formats nothing reads structurally; the crude scan digs their text out. */
     public static final List<String> BINARY_ONLY = Lists.of(".ppt", ".pps", ".msg", ".xlsb");
-
-    /**
-     * Markup where the data sits in the attributes as much as between the tags: an export writes
-     * {@code <faktura cislo="2026/14">} as readily as it writes the number as text. A page is
-     * deliberately not on this list — {@code href}, {@code class} and {@code style} are plumbing.
-     */
-    private static final Set<String> MARKUP_DATA = new HashSet<>(Arrays.asList(".xml", ".resx", ".plist", ".xaml", ".axaml"));
 
     /**
      * The longest run of characters treated as one line. A minified script or a one-line export has no
@@ -100,6 +101,7 @@ public final class TextReaders implements DocumentReader {
         Set<String> all = new LinkedHashSet<>();
         all.addAll(PLAIN);
         all.addAll(MARKUP);
+        all.addAll(XML);
         all.addAll(BINARY_ONLY);
         all.add(".rtf");
         all.add(".eml");
@@ -130,7 +132,9 @@ public final class TextReaders implements DocumentReader {
         } else if (PLAIN.contains(extension)) {
             textLines(input, sink);
         } else if (MARKUP.contains(extension)) {
-            html(input, MARKUP_DATA.contains(extension), sink);
+            html(input, false, sink);
+        } else if (XML.contains(extension)) {
+            xmlLines(input, sink);
         } else if (extension.equals(".eml")) {
             email(input, sink);
         } else {
@@ -192,7 +196,7 @@ public final class TextReaders implements DocumentReader {
      * began in: the chunk is sized to the file, and such a line becomes a string straight from it. Only
      * a line that runs on into the next chunk goes through the builder.
      */
-    static void rawLines(RandomInput input, Consumer<String> lines) throws IOException {
+    public static void rawLines(RandomInput input, Consumer<String> lines) throws IOException {
         TextDecoding decoding = TextDecoding.detect(input);
         try (Reader reader = decoding.open(input)) {
             char[] chunk = new char[chunkSize(input)];
@@ -257,6 +261,17 @@ public final class TextReaders implements DocumentReader {
             number[0]++;
             if (Texts.hasText(line)) {
                 sink.accept("Řádek " + number[0], line);
+            }
+        });
+    }
+
+    /** XML as written, a block per line numbered as in the file, entities decoded. */
+    static void xmlLines(RandomInput input, BlockSink sink) throws IOException {
+        int[] number = {0};
+        rawLines(input, line -> {
+            number[0]++;
+            if (Texts.hasText(line)) {
+                sink.accept("Řádek " + number[0], line.indexOf('&') >= 0 ? HtmlEntities.decode(line) : line);
             }
         });
     }

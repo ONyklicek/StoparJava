@@ -1,8 +1,13 @@
 package cz.nyoncode.stopar.core.export;
 
 import cz.nyoncode.stopar.core.annotation.Immutable;
+import cz.nyoncode.stopar.core.annotation.Nullable;
 import cz.nyoncode.stopar.core.io.FileInput;
+import cz.nyoncode.stopar.core.io.RandomInput;
+import cz.nyoncode.stopar.core.io.ZipArchive;
 import cz.nyoncode.stopar.core.model.FileResult;
+import cz.nyoncode.stopar.core.model.Locations;
+import cz.nyoncode.stopar.core.model.Occurrence;
 import cz.nyoncode.stopar.core.model.ScanError;
 import cz.nyoncode.stopar.core.search.SearchEngine;
 import cz.nyoncode.stopar.core.search.SearchOptions;
@@ -13,6 +18,7 @@ import cz.nyoncode.stopar.core.util.Texts;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
@@ -20,8 +26,10 @@ import java.nio.file.Paths;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.FileTime;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -42,6 +50,9 @@ public final class ResultArchive {
 
     /** The list of findings written into the archive beside the files. */
     public static final String LIST_NAME = "nalezy.csv";
+
+    /** What was searched for, when and where, and where each packed file came from. */
+    public static final String RECORD_NAME = "zaznam-hledani.txt";
 
     /** Where files from outside every searched folder go. */
     static final String OUTSIDE = "ostatní";
@@ -84,17 +95,30 @@ public final class ResultArchive {
         }
     }
 
+    /** Writes the archive without a record of the search; see the full overload. */
+    public static Report write(Path target, List<FileResult> results, List<String> roots, boolean withList,
+                               boolean allHits, boolean withText, CancellationToken token, Progress progress)
+            throws IOException {
+        return write(target, results, roots, withList, allHits, withText, null, token, progress);
+    }
+
     /**
      * Writes the archive.
      *
+     * <p>A ZIP that was found only for what is inside it is not packed whole: the files in it that
+     * matched are taken out and packed on their own, under a folder named after the archive. Packing
+     * a 2 GB backup because one file in it has the word in it is not what anybody asked for.
+     *
      * @param roots    the folders the search walked; entry paths are relative to them
      * @param withList whether the archive also carries the list of findings as CSV
+     * @param search   what was searched for; when given, the archive carries a record of the search
+     *                 with the place each packed file came from
      * @throws IOException                                     when the archive itself cannot be written
      * @throws cz.nyoncode.stopar.core.util.CancelledException when cancelled; nothing is left behind
      */
     public static Report write(Path target, List<FileResult> results, List<String> roots, boolean withList,
-                               boolean allHits, boolean withText, CancellationToken token, Progress progress)
-            throws IOException {
+                               boolean allHits, boolean withText, @Nullable SearchOptions search,
+                               CancellationToken token, Progress progress) throws IOException {
         Path absolute = target.toAbsolutePath();
         Path folder = absolute.getParent();
         Path temporary = folder == null
@@ -102,6 +126,7 @@ public final class ResultArchive {
                 : Files.createTempFile(folder, ".stopar-", ".part");
 
         List<ScanError> skipped = new ArrayList<>();
+        List<String[]> packedFrom = new ArrayList<>();
         int packed = 0;
         long bytes = 0;
 
@@ -119,6 +144,15 @@ public final class ResultArchive {
                     progress.file(done, results.size(), result.fullPath());
                     done++;
 
+                    List<String> entries = entriesOnly(result);
+                    if (!entries.isEmpty()) {
+                        Packed taken = packEntries(zip, result, entries, roots, tops, used, buffer, token, skipped, packedFrom,
+                                search == null ? Long.MAX_VALUE : search.getMaxFileSizeBytes());
+                        packed += taken.files;
+                        bytes += taken.bytes;
+                        continue;
+                    }
+
                     Path source = Paths.get(result.fullPath());
                     InputStream in;
                     try {
@@ -134,27 +168,21 @@ public final class ResultArchive {
 
                     String name = unique(entryName(result.fullPath(), roots, tops), used);
                     ZipEntry entry = new ZipEntry(name);
-                    try {
-                        FileTime modified = Files.getLastModifiedTime(source);
-                        entry.setTime(modified.toMillis());
-                    } catch (IOException e) {
-                        // the entry keeps the time of packing
+                    long time = modifiedTime(source);
+                    if (time != FileResult.UNKNOWN_TIME) {
+                        entry.setTime(time);
                     }
 
                     try (InputStream input = in) {
                         zip.putNextEntry(entry);
-                        long written = 0;
-                        try {
-                            int n;
-                            while ((n = input.read(buffer)) > 0) {
-                                token.throwIfCancelled();
-                                zip.write(buffer, 0, n);
-                                written += n;
-                            }
+                        long written = copy(input, zip, buffer, token);
+                        if (written >= 0) {
                             packed++;
-                        } catch (IOException e) {
+                            packedFrom.add(new String[] {name, result.fullPath()});
+                        } else {
                             // An entry cannot be taken back out of a ZIP stream once started; what was
                             // read stays, and the list says the file is not whole.
+                            written = -written - 1;
                             skipped.add(new ScanError(result.fullPath(),
                                     "Soubor se nepodařilo přečíst celý, v archivu je jen jeho část."));
                         }
@@ -163,9 +191,18 @@ public final class ResultArchive {
                     }
                 }
 
-                if (withList) {
-                    zip.putNextEntry(new ZipEntry(unique(LIST_NAME, used)));
+                // Named after the files: a found file called nalezy.csv keeps its name, the list is renumbered.
+                String listName = withList ? unique(LIST_NAME, used) : null;
+                String recordName = search == null ? null : unique(RECORD_NAME, used);
+                if (listName != null) {
+                    zip.putNextEntry(new ZipEntry(listName));
                     new CsvResultWriter().write(ExportTable.of(results, allHits, withText), new NonClosing(zip));
+                    zip.closeEntry();
+                }
+                if (recordName != null) {
+                    zip.putNextEntry(new ZipEntry(recordName));
+                    zip.write(SearchRecord.text(search, results.size(), packedFrom, skipped, listName)
+                            .getBytes(StandardCharsets.UTF_8));
                     zip.closeEntry();
                 }
                 progress.file(results.size(), results.size(), "");
@@ -175,6 +212,162 @@ public final class ResultArchive {
             Files.deleteIfExists(temporary);
         }
         return new Report(packed, bytes, skipped);
+    }
+
+    /** How much one archive gave. */
+    private static final class Packed {
+        int files;
+        long bytes;
+    }
+
+    /**
+     * The files inside an archive that matched, when nothing about the archive itself did — not its
+     * name and not the name of its folder. Empty otherwise: then the archive is what was found.
+     */
+    static List<String> entriesOnly(FileResult result) {
+        Set<String> entries = new LinkedHashSet<>();
+        for (Occurrence occurrence : result.occurrences()) {
+            String entry = Locations.archiveEntry(occurrence.location());
+            if (entry == null) {
+                return Collections.emptyList();
+            }
+            entries.add(entry);
+        }
+        return new ArrayList<>(entries);
+    }
+
+    /** Takes the matched files out of the archive into {@code <archive name> (zip)/<path inside>}. */
+    private static Packed packEntries(ZipOutputStream zip, FileResult result, List<String> entries, List<String> roots,
+                                      Map<String, String> tops, Set<String> used, byte[] buffer, CancellationToken token,
+                                      List<ScanError> skipped, List<String[]> packedFrom,
+                                      long maxEntryBytes) throws IOException {
+        Packed packed = new Packed();
+        Path source = Paths.get(result.fullPath());
+        String folder = archiveFolder(entryName(result.fullPath(), roots, tops));
+        long time = modifiedTime(source);
+
+        RandomInput input;
+        try {
+            input = new FileInput(source);
+        } catch (NoSuchFileException e) {
+            skipped.add(new ScanError(result.fullPath(), "Soubor už neexistuje."));
+            return packed;
+        } catch (IOException | SecurityException e) {
+            skipped.add(new ScanError(result.fullPath(), SearchEngine.describe(e)));
+            return packed;
+        }
+        try (RandomInput file = input) {
+            ZipArchive archive;
+            try {
+                archive = ZipArchive.open(file);
+            } catch (IOException | RuntimeException e) {
+                skipped.add(new ScanError(result.fullPath(), "Archiv se nepodařilo otevřít."));
+                return packed;
+            }
+            for (String path : entries) {
+                token.throwIfCancelled();
+                String origin = result.fullPath() + " → " + path;
+                ZipArchive.Entry inside = archive.entry(path);
+                if (inside == null) {
+                    skipped.add(new ScanError(origin, "Soubor v archivu už není."));
+                    continue;
+                }
+                // A name can match on an entry the search never read because of its size; unpacking it
+                // could be a 50 GB run of zeros packed into a few megabytes.
+                if (inside.size() > maxEntryBytes) {
+                    skipped.add(new ScanError(origin, "Soubor v archivu je větší než " + (maxEntryBytes >> 20)
+                            + " MB (limit hledání), nezabalil se."));
+                    continue;
+                }
+                InputStream in;
+                try {
+                    in = archive.open(inside);
+                } catch (IOException | RuntimeException e) {
+                    skipped.add(new ScanError(origin, inside.isEncrypted()
+                            ? "Soubor v archivu je chráněný heslem." : "Soubor v archivu se nepodařilo rozbalit."));
+                    continue;
+                }
+                String name = unique(join(folder, path), used);
+                ZipEntry entry = new ZipEntry(name);
+                if (time != FileResult.UNKNOWN_TIME) {
+                    entry.setTime(time);
+                }
+                // No more than the archive says the file holds: one that unpacks into far more than it
+                // declares is damaged or built to fill the disk, and stops at the declared size.
+                try (InputStream stream = new Declared(in, inside.size())) {
+                    zip.putNextEntry(entry);
+                    long written = copy(stream, zip, buffer, token);
+                    if (written >= 0) {
+                        packed.files++;
+                        packedFrom.add(new String[] {name, origin});
+                    } else {
+                        written = -written - 1;
+                        skipped.add(new ScanError(origin, written >= inside.size() && inside.size() >= 0
+                                ? "Soubor v archivu je po rozbalení větší, než archiv uvádí – je poškozený, "
+                                + "zabalena je jen jeho uvedená velikost."
+                                : "Soubor se nepodařilo rozbalit celý, v archivu je jen jeho část."));
+                    }
+                    packed.bytes += written;
+                    zip.closeEntry();
+                }
+            }
+        }
+        return packed;
+    }
+
+    /** {@code projekty/zalohy.zip} becomes the folder {@code projekty/zalohy (zip)}. */
+    static String archiveFolder(String archiveEntryName) {
+        String name = archiveEntryName;
+        if (Texts.endsWithIgnoreCase(name, ".zip")) {
+            name = name.substring(0, name.length() - 4);
+        }
+        return name + " (zip)";
+    }
+
+    /** A path from inside an archive under a folder of this archive, with nothing that climbs out of it. */
+    static String join(String folder, String inside) {
+        StringBuilder name = new StringBuilder(folder);
+        for (String segment : inside.split("[\\\\/]+")) {
+            if (isDotSegment(segment)) {
+                continue;
+            }
+            name.append('/').append(safeSegment(segment));
+        }
+        return name.toString();
+    }
+
+    /**
+     * Copies everything; the count of bytes, or {@code -(count + 1)} when reading failed part-way.
+     *
+     * @throws IOException when the archive being written fails
+     */
+    private static long copy(InputStream input, ZipOutputStream zip, byte[] buffer, CancellationToken token)
+            throws IOException {
+        long written = 0;
+        while (true) {
+            int n;
+            try {
+                n = input.read(buffer);
+            } catch (IOException e) {
+                return -written - 1;
+            }
+            if (n < 0) {
+                return written;
+            }
+            token.throwIfCancelled();
+            zip.write(buffer, 0, n);
+            written += n;
+        }
+    }
+
+    private static long modifiedTime(Path source) {
+        try {
+            FileTime modified = Files.getLastModifiedTime(source);
+            return modified.toMillis();
+        } catch (IOException | RuntimeException e) {
+            // the entry keeps the time of packing
+            return FileResult.UNKNOWN_TIME;
+        }
     }
 
     /**
@@ -220,7 +413,7 @@ public final class ResultArchive {
             name.append(top).append('/');
         }
         for (String segment : relative.split("[\\\\/]+")) {
-            if (segment.isEmpty() || segment.equals(".") || segment.equals("..")) {
+            if (isDotSegment(segment)) {
                 continue;
             }
             if (name.length() > 0 && name.charAt(name.length() - 1) != '/') {
@@ -267,7 +460,90 @@ public final class ResultArchive {
             sb.append(c < 0x20 || "<>:\"|?*".indexOf(c) >= 0 ? '_' : c);
         }
         String result = Texts.trim(sb.toString());
-        return result.isEmpty() ? "_" : result;
+        // Windows drops trailing dots and spaces, so "..." or ".. ." would be read as a step up: never
+        // let a segment of nothing but dots through, whatever else a name inside an archive tries.
+        if (result.isEmpty() || isOnlyDots(result)) {
+            return "_";
+        }
+        // "a." and "a" are one name to Windows; the trailing dot would make two entries collide on unpacking.
+        int end = result.length();
+        while (end > 0 && (result.charAt(end - 1) == '.' || result.charAt(end - 1) == ' ')) {
+            end--;
+        }
+        result = result.substring(0, end);
+        // CON, NUL, COM1 … are devices, not files, even as CON.txt.
+        int dot = result.indexOf('.');
+        String stem = (dot < 0 ? result : result.substring(0, dot)).toUpperCase(java.util.Locale.ROOT);
+        if (RESERVED.contains(stem)) {
+            result = "_" + result;
+        }
+        // Longer than a file system takes: cut in the middle, the extension kept.
+        if (result.length() > MAX_SEGMENT) {
+            int ext = result.lastIndexOf('.');
+            String extension = ext > 0 && result.length() - ext <= 16 ? result.substring(ext) : "";
+            result = result.substring(0, MAX_SEGMENT - extension.length()) + extension;
+        }
+        return result;
+    }
+
+    /** Names Windows keeps for devices. */
+    private static final Set<String> RESERVED = new HashSet<>(java.util.Arrays.asList(
+            "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8", "COM9",
+            "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9", "CONIN$", "CONOUT$"));
+
+    /** Below the 255 a segment may have, with room for a " (2)" when two names meet. */
+    private static final int MAX_SEGMENT = 200;
+
+    /**
+     * A segment that means "this folder" or "the folder above" — also once trimmed, as {@code " .."}
+     * is after {@link #safeSegment}. Left out of a path rather than written into it.
+     */
+    static boolean isDotSegment(String segment) {
+        String trimmed = Texts.trim(segment);
+        return trimmed.isEmpty() || trimmed.equals(".") || trimmed.equals("..");
+    }
+
+    private static boolean isOnlyDots(String text) {
+        for (int i = 0; i < text.length(); i++) {
+            if (text.charAt(i) != '.') {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** A stream that fails once it gives more than {@code limit} bytes. */
+    private static final class Declared extends java.io.FilterInputStream {
+        private final long limit;
+        private long read;
+
+        Declared(InputStream in, long limit) {
+            super(in);
+            this.limit = Math.max(0, limit);
+        }
+
+        @Override
+        public int read() throws IOException {
+            byte[] one = new byte[1];
+            int n = read(one, 0, 1);
+            return n <= 0 ? -1 : one[0] & 0xFF;
+        }
+
+        @Override
+        public int read(byte[] b, int off, int len) throws IOException {
+            if (read >= limit) {
+                // Exactly the declared size is fine; one byte more is not.
+                if (super.read() < 0) {
+                    return -1;
+                }
+                throw new IOException("Entry larger than declared");
+            }
+            int n = super.read(b, off, (int) Math.min(len, limit - read));
+            if (n > 0) {
+                read += n;
+            }
+            return n;
+        }
     }
 
     /** Lets a writer flush into the archive without closing it. */

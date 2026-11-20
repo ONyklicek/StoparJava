@@ -144,6 +144,7 @@ class TextReadersTest {
         Set<String> tried = new LinkedHashSet<>();
         tried.addAll(TextReaders.PLAIN);
         tried.addAll(TextReaders.MARKUP);
+        tried.addAll(TextReaders.XML);
         tried.addAll(TextReaders.BINARY_ONLY);
         tried.addAll(Arrays.asList(".rtf", ".eml"));
 
@@ -256,12 +257,21 @@ class TextReadersTest {
         assertTrue(contains(blocks, "uhrazeno"));
         assertTrue(contains(blocks, "bez poznamky"));
 
-        // The namespace is an address nobody typed and every element carries it.
-        assertFalse(contains(blocks, "urn:test"));
+        // Data XML is searched as it is written: whoever looks through a web.config for connectionString,
+        // or an export for an element, means the names as much as the values.
+        assertTrue(contains(blocks, "faktura"));
+        assertTrue(contains(blocks, "stav"));
+    }
 
-        // Nor are the names of the elements and attributes.
-        assertFalse(contains(blocks, "faktura"));
-        assertFalse(contains(blocks, "stav"));
+    @Test
+    @DisplayName("Data XML is read line by line, numbered as in the file")
+    void xmlKeepsItsLineNumbers() throws IOException {
+        List<TextBlock> blocks = blocks(".config", ("<configuration>\n\n  <appSettings>\n    <add key=\"x\" value=\""
+                + NEEDLE + "\"/>\n  </appSettings>\n</configuration>\n").getBytes(StandardCharsets.UTF_8));
+
+        assertEquals("Řádek 4", blocks.get(2).location());
+        assertTrue(blocks.get(2).text().contains(NEEDLE));
+        assertTrue(blocks.get(2).text().startsWith("    <add"), "indentation kept");
     }
 
     @Test

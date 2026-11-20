@@ -37,10 +37,14 @@ class ConventionsTest {
                     + "|FileChannel\\.open\\s*\\(|Files\\.(newInputStream|newByteChannel|newBufferedReader|lines)\\s*\\(");
 
     /**
-     * Where opening a file directly is the point: {@code FileInput} itself, and the class that makes
-     * Windows refuse a scratch file on purpose to learn how it words the refusal.
+     * Where opening a file directly is the point: {@code FileInput} itself, the class that makes
+     * Windows refuse a scratch file on purpose to learn how it words the refusal, and the log follower,
+     * which reads past the length a {@code FileInput} fixes when it opens — the bytes a logger wrote
+     * since. It keeps the same rule: an NIO channel (sharing writing and deleting), opened and closed
+     * within one look, nothing held between looks.
      */
-    private static final Set<String> OPENS_FILES = new TreeSet<>(Arrays.asList("FileInput.java", "WindowsErrors.java"));
+    private static final Set<String> OPENS_FILES = new TreeSet<>(Arrays.asList("FileInput.java", "WindowsErrors.java",
+            "LogFollower.java"));
 
     /** Every folder that holds at least one class. */
     private static Set<Path> packages() throws IOException {

@@ -1,6 +1,7 @@
 package cz.nyoncode.stopar.core.preview;
 
 import cz.nyoncode.stopar.core.annotation.Immutable;
+import cz.nyoncode.stopar.core.annotation.Nullable;
 import cz.nyoncode.stopar.core.model.TextBlock;
 import cz.nyoncode.stopar.core.util.Lists;
 
@@ -15,11 +16,26 @@ public final class Surroundings {
     private final List<TextBlock> before;
     private final List<TextBlock> after;
     private final boolean truncated;
+    private final @Nullable SourceSlice source;
 
     public Surroundings(List<TextBlock> before, List<TextBlock> after, boolean truncated) {
         this.before = Lists.copyOf(before);
         this.after = Lists.copyOf(after);
         this.truncated = truncated;
+        this.source = null;
+    }
+
+    /** The surroundings of a match in a text file: its own lines rather than blocks. */
+    public Surroundings(SourceSlice source) {
+        this.before = Lists.of();
+        this.after = Lists.of();
+        this.truncated = source.truncated();
+        this.source = source;
+    }
+
+    /** The file's own lines around the match, when it is a text file read that way; otherwise null. */
+    public @Nullable SourceSlice source() {
+        return source;
     }
 
     public List<TextBlock> before() {
@@ -40,15 +56,19 @@ public final class Surroundings {
     }
 
     public boolean isEmpty() {
-        return before.isEmpty() && after.isEmpty();
+        return source == null && before.isEmpty() && after.isEmpty();
     }
 
     public int blocks() {
-        return before.size() + after.size();
+        SourceSlice lines = source;
+        return lines != null ? Math.max(0, lines.lines().size() - 1) : before.size() + after.size();
     }
 
     /** The same neighbourhood cut back to {@code radius} blocks either side. */
     public Surroundings narrowed(int radius) {
+        if (source != null) {
+            return this;
+        }
         if (before.size() <= radius && after.size() <= radius) {
             return this;
         }

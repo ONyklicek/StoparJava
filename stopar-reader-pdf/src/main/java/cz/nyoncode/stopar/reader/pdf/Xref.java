@@ -19,6 +19,21 @@ final class Xref {
     static final byte OFFSET = 2;
     static final byte COMPRESSED = 3;
 
+    /** The highest object number taken: no file holds more objects than it has bytes. */
+    private final int limit;
+
+    Xref() {
+        this(MAX_NUMBER);
+    }
+
+    /**
+     * @param fileLength the length of the PDF; a tiny file that names object 33 000 000 would
+     *                   otherwise make the table allocate hundreds of megabytes
+     */
+    Xref(long fileLength) {
+        this.limit = (int) Math.min(MAX_NUMBER, Math.max(1024L, fileLength));
+    }
+
     private byte[] types = new byte[0];
     /** The offset, or the number of the object stream. */
     private long[] values = new long[0];
@@ -38,11 +53,11 @@ final class Xref {
     }
 
     void put(int number, byte type, long value, int extra) {
-        if (number < 0 || number > MAX_NUMBER) {
+        if (number < 0 || number > limit) {
             return;
         }
         if (number >= types.length) {
-            int size = (int) Math.min(MAX_NUMBER + 1L, Math.max(number + 1L, types.length * 2L + 16));
+            int size = (int) Math.min(limit + 1L, Math.max(number + 1L, types.length * 2L + 16));
             types = Arrays.copyOf(types, size);
             values = Arrays.copyOf(values, size);
             extras = Arrays.copyOf(extras, size);

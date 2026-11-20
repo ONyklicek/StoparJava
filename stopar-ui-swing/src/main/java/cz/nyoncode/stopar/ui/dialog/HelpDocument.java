@@ -100,6 +100,12 @@ final class HelpDocument {
                                 + "Pak si vyberte, jestli má soubor obsahovat všechny výrazy, nebo stačí kterýkoli z nich. "
                                 + "Při volbě „všechny výrazy“ nemusí být slova pohromadě: hledá se, jestli je má soubor "
                                 + "v sobě, klidně každé na jiné stránce."),
+                        p("Delší seznam – třeba sto názvů souborů – zadáte tlačítkem „Seznam výrazů…“: otevře se pole, "
+                                + "do kterého seznam napíšete nebo vložíte, jeden výraz na řádek, nebo ho načtete ze souboru "
+                                + "TXT či CSV (bere se první sloupec). Stejně tak můžete do pole pro "
+                                + "hledaný výraz vložit sloupec zkopírovaný z Excelu: každý řádek se stane jedním výrazem. "
+                                + "U seznamu se přepne na „kterýkoli z nich“. Dlouhý seznam se v okně posouvá, takže "
+                                + "výsledky zůstanou vidět; „Odebrat všechny“ ho zase smaže."),
                         p("Nastavení, historie složek, motiv i rozměry okna se ukládají při zavření a příště se obnoví. "
                                 + "Hledaný výraz se záměrně neukládá."),
                         p("Nastavení leží v souboru `%APPDATA%\\Stopar\\settings-java.json`. Pokud je vedle programu "
@@ -138,15 +144,17 @@ final class HelpDocument {
                                         "viz kapitola Regulární výrazy"),
                                 new Row("Ignorovat diakritiku", "Hledá bez ohledu na háčky a čárky.", "Zakazka najde Zákazka"),
                                 new Row("Včetně podsložek", "Vypnuto prohledá jen zadanou složku."),
-                                new Row("Prohledávat i ZIP", "Podívá se i dovnitř archivů ZIP."),
+                                new Row("Prohledávat i ZIP", "Podívá se i dovnitř archivů ZIP. V režimu Soubory "
+                                        + "hledá v názvech souborů uložených v archivu."),
                                 new Row("Přípony", "Prázdné pole znamená všechny typy, které Stopař umí přečíst.",
                                         "docx;xlsx;pdf"),
                                 new Row("Vynechat složky", "Složky, které se mají přeskočit.", "obj;bin;node_modules"),
                                 new Row("Max. MB", "Soubory nad tuto velikost se do obsahu nečtou.", "výchozí 200"),
                                 new Row("Souběžně", "Kolik souborů Stopař čte najednou. Vyšší číslo pomůže jen tehdy, "
                                         + "když stíhá disk i síť.")),
-                        p("V režimu Soubory jsou volby „Prohledávat i ZIP“ a „Max. MB“ zašedlé – týkají se čtení "
-                                + "obsahu, které se v tomto režimu neprovádí."));
+                        p("V režimu Soubory je volba „Max. MB“ zašedlá – týká se čtení obsahu, které se v tomto "
+                                + "režimu neprovádí. „Prohledávat i ZIP“ v něm přečte jen seznam souborů v archivu, "
+                                + "nic se nerozbaluje."));
             case "regex":
                 return Arrays.asList(
                         p("Regulární výraz je vzor, který popisuje tvar hledaného textu místo jeho přesného znění. "
@@ -201,6 +209,25 @@ final class HelpDocument {
                         p("Dvojklik otevře soubor v přiřazené aplikaci. Pravé tlačítko nabídne navíc otevření složky "
                                 + "s vybraným souborem a zkopírování cesty nebo náhledu. Pokud soubor mezitím z disku "
                                 + "zmizel, Stopař to oznámí nenápadnou hláškou a nic neotevře."),
+                        sub("Náhled textových souborů"),
+                        p("U textových, konfiguračních a datových souborů – XML, JSON, logy, .properties, YAML, SQL, "
+                                + "zdrojové kódy – ukazuje náhled skutečné řádky souboru s čísly a odsazením, barevně podle "
+                                + "druhu (značky, klíče, hodnoty, komentáře, úrovně logu). Velmi dlouhý řádek, typicky "
+                                + "XML nebo JSON export uložený na jeden řádek, se v náhledu naformátuje do přehledného "
+                                + "výřezu kolem nálezu."),
+                        sub("Čtečka logů"),
+                        p("Tlačítko „Čtečka logů“ pod náhledem (nebo Ctrl+L, nebo pravé tlačítko na řádku) otevře "
+                                + "soubor v samostatném okně: barevně podle úrovně, výjimky a výpisy zásobníku patří ke své "
+                                + "chybě, chyby a varování mají podbarvený celý řádek. Zaškrtávátka nahoře nechají zobrazit "
+                                + "jen vybrané úrovně (dvojklik = jen tato úroveň), pole Hledat označí a projde výskyty, "
+                                + "„Jen odpovídající řádky“ skryje ostatní."),
+                        p("Okno soubor průběžně sleduje: každou půlvteřinu se podívá, jestli přibyly řádky, a ukáže je. "
+                                + "Dokud je zobrazení dole, posouvá se s koncem souboru; posunete-li se nahoru, zůstane "
+                                + "stát. Soubor přitom nedrží otevřený – otevře ho jen na okamžik dočtení nových bajtů – takže "
+                                + "program, který do logu píše, ani rotace logu nejsou nijak omezené. Zkrácený nebo nově "
+                                + "vytvořený soubor čtečka pozná a načte znovu. Z velkého souboru se načte posledních 32 MB."),
+                        p("Čtečku jde spustit i samostatně: tlačítkem „Čtečka logů…“ v dolní liště, nebo příkazem "
+                                + "`java -jar Stopar.jar --log C:\\app\\server.log`."),
                         p("Okno se přizpůsobuje své šířce. V širokém okně je panel s nálezy vpravo vedle tabulky, "
                                 + "v užším se přesune pod ni a v nejužším se navíc sbalí rozšířené filtry a skryjí méně "
                                 + "důležité sloupce."));
@@ -219,6 +246,11 @@ final class HelpDocument {
                                 + "Každý soubor si v něm ponechá své místo vůči prohledávané složce, takže dvě stejně "
                                 + "pojmenované smlouvy ze dvou různých podsložek zůstanou dvěma soubory. Při hledání ve více "
                                 + "složkách dostane každá v archivu vlastní složku."),
+                        p("Z prohledaného archivu ZIP se nebalí celý archiv, ale jen soubory v něm, které hledání "
+                                + "odpovídají – rozbalené do složky „název archivu (zip)“. Celý se zabalí jen archiv, který "
+                                + "odpovídá sám svým názvem."),
+                        p("V archivu je vždy i `zaznam-hledani.txt`: kdy se hledalo, ve kterých složkách, jaké výrazy "
+                                + "a s jakými volbami, a u každého zabaleného souboru, odkud pochází."),
                         p("Na přání se do archivu přiloží i seznam nálezů `nalezy.csv`. Soubor, který mezitím zmizel "
                                 + "nebo nejde přečíst, se do archivu nedostane – Stopař to ale vždycky řekne, nevynechá "
                                 + "ho potichu. Archiv se zapisuje nejdřív pod dočasným názvem, takže přerušené balení "
@@ -234,7 +266,7 @@ final class HelpDocument {
                                 + "přestanou; tlačítko „Vymazat historii“ smaže i to, co je uložené z dřívějška.\n\n"
                                 + "**Export.** Uložený soubor CSV nebo XLSX odnáší ukázky textu z dokumentů mimo chráněné "
                                 + "úložiště. Volba „Bez textu z dokumentů“ zapíše jen cesty a počty. Archiv ZIP obsahuje "
-                                + "celé nalezené soubory, takže s ním zacházejte stejně opatrně jako s originály.\n\n"
+                                + "nalezené soubory a záznam o tom, co a kde se hledalo, takže s ním zacházejte stejně opatrně jako s originály.\n\n"
                                 + "**Schránka.** Zkopírovanou cestu nebo náhled si Windows mohou uložit do historie schránky "
                                 + "(Win+V) a synchronizovat do cloudu. Java neumí zkopírovaný text z historie schránky "
                                 + "vyloučit, takže to Stopař v této verzi nedělá. Pokud historii schránky používáte, "

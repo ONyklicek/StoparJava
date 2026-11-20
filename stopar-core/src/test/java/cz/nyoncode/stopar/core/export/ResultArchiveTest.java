@@ -1,9 +1,12 @@
 package cz.nyoncode.stopar.core.export;
 
 import cz.nyoncode.stopar.core.model.FileResult;
+import cz.nyoncode.stopar.core.model.Locations;
 import cz.nyoncode.stopar.core.model.MatchSpan;
 import cz.nyoncode.stopar.core.model.Occurrence;
 import cz.nyoncode.stopar.core.model.ScanError;
+import cz.nyoncode.stopar.core.query.Join;
+import cz.nyoncode.stopar.core.search.SearchOptions;
 import cz.nyoncode.stopar.core.testing.Searches;
 import cz.nyoncode.stopar.core.util.CancellationToken;
 import cz.nyoncode.stopar.core.util.CancelledException;
@@ -34,6 +37,7 @@ import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
+import java.util.zip.ZipOutputStream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -322,5 +326,196 @@ class ResultArchiveTest {
         Map<String, String> tops = ResultArchive.topFolders(Collections.singletonList("/mnt/z"));
 
         assertEquals("b/c.txt", ResultArchive.entryName("/mnt/z/../b/./c.txt", Collections.singletonList("/mnt/z"), tops));
+    }
+
+    /** A ZIP found for what is inside it: one occurrence per entry path. */
+    private static FileResult archiveResult(Path zip, String... entries) {
+        Path parent = zip.getParent();
+        FileResult result = new FileResult(zip.toString(), zip.getFileName().toString(),
+                parent == null ? "" : parent.toString(), "zip", FileResult.UNKNOWN_TIME, FileResult.UNKNOWN_TIME, 0);
+        for (String entry : entries) {
+            result.addHits(1);
+            result.occurrences().add(new Occurrence(Locations.inArchive(entry) + "Řádek 1", "zakazka 4471",
+                    Lists.of(new MatchSpan(0, 7)), 0));
+        }
+        return result;
+    }
+
+    private static void zip(Path target, String... namesAndTexts) throws IOException {
+        Files.createDirectories(target.getParent());
+        try (ZipOutputStream out = new ZipOutputStream(Files.newOutputStream(target))) {
+            for (int i = 0; i < namesAndTexts.length; i += 2) {
+                out.putNextEntry(new ZipEntry(namesAndTexts[i]));
+                out.write(namesAndTexts[i + 1].getBytes(StandardCharsets.UTF_8));
+                out.closeEntry();
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("From an archive found for its contents only the matching files are packed")
+    void onlyTheMatchingFilesOfAnArchiveArePacked() throws IOException {
+        Path root = temp.resolve("Zakazky");
+        Path backup = root.resolve("zalohy/zaloha.zip");
+        zip(backup, "2026/zakazka.txt", "zakazka 4471", "2026/velky.bin", "nepatri sem", "../ven.txt", "zakazka utek");
+
+        Path target = temp.resolve("nalezy.zip");
+        ResultArchive.Report report = ResultArchive.write(target,
+                Collections.singletonList(archiveResult(backup, "2026/zakazka.txt", "../ven.txt", "2026/zakazka.txt")),
+                roots(root), false, false, true, CancellationToken.none(), SILENT);
+
+        Map<String, String> entries = entries(target);
+        assertEquals(Arrays.asList("zalohy/zaloha (zip)/2026/zakazka.txt", "zalohy/zaloha (zip)/ven.txt"),
+                new ArrayList<>(entries.keySet()));
+        assertEquals("zakazka 4471", entries.get("zalohy/zaloha (zip)/2026/zakazka.txt"));
+        assertEquals(2, report.files());
+        assertTrue(report.skipped().isEmpty(), report.skipped().toString());
+    }
+
+    @Test
+    @DisplayName("An archive that matched by its own name is packed whole")
+    void anArchiveFoundByItsNameIsPackedWhole() throws IOException {
+        Path root = temp.resolve("Zakazky");
+        Path backup = root.resolve("zakazka.zip");
+        zip(backup, "a.txt", "a", "b.txt", "b");
+        FileResult result = archiveResult(backup, "a.txt");
+        result.occurrences().add(0, new Occurrence("Název souboru", "zakazka.zip", Lists.of(new MatchSpan(0, 7)), -1));
+
+        Path target = temp.resolve("nalezy.zip");
+        ResultArchive.write(target, Collections.singletonList(result), roots(root), false, false, true,
+                CancellationToken.none(), SILENT);
+
+        assertEquals(Collections.singletonList("zakazka.zip"), new ArrayList<>(entries(target).keySet()));
+    }
+
+    @Test
+    @DisplayName("An entry gone from the archive since the search is listed, not packed")
+    void anEntryGoneFromTheArchiveIsListed() throws IOException {
+        Path root = temp.resolve("Zakazky");
+        Path backup = root.resolve("zaloha.zip");
+        zip(backup, "a.txt", "a");
+
+        ResultArchive.Report report = ResultArchive.write(temp.resolve("nalezy.zip"),
+                Collections.singletonList(archiveResult(backup, "zmizel.txt")), roots(root), false, false, true,
+                CancellationToken.none(), SILENT);
+
+        assertEquals(0, report.files());
+        assertEquals(1, report.skipped().size());
+        assertTrue(report.skipped().get(0).path().endsWith("zaloha.zip → zmizel.txt"), report.skipped().toString());
+    }
+
+    @Test
+    @DisplayName("The record of the search says what was looked for and where each file came from")
+    void theRecordDescribesTheSearch() throws IOException {
+        Path root = temp.resolve("Zakazky");
+        Path a = Searches.write(root.resolve("a.txt"), "zakazka 4471");
+        Path backup = root.resolve("zaloha.zip");
+        zip(backup, "v/b.txt", "zakazka");
+
+        SearchOptions search = new SearchOptions();
+        search.setRoots(roots(root));
+        search.setQuery("zakazka");
+        search.setTerms(Collections.singletonList("4471"));
+        search.setTermJoin(Join.ANY);
+        search.setSearchZip(true);
+
+        List<FileResult> found = new ArrayList<>(results(a));
+        found.add(archiveResult(backup, "v/b.txt"));
+        Path target = temp.resolve("nalezy.zip");
+        ResultArchive.write(target, found, roots(root), true, false, true, search, CancellationToken.none(), SILENT);
+
+        Map<String, String> entries = entries(target);
+        assertEquals(Arrays.asList("a.txt", "zaloha (zip)/v/b.txt", "nalezy.csv", ResultArchive.RECORD_NAME),
+                new ArrayList<>(entries.keySet()));
+        String record = entries.get(ResultArchive.RECORD_NAME);
+        assertTrue(record.contains("kterýkoli z nich"), record);
+        assertTrue(record.contains("  zakazka\r\n  4471\r\n"), record);
+        assertTrue(record.contains("  " + root), record);
+        assertTrue(record.contains("zaloha (zip)/v/b.txt\r\n      ← " + backup + " → v/b.txt"), record);
+        assertTrue(record.contains("Nalezeno: 2 soubory, zabaleno: 2 soubory."), record);
+    }
+
+    @Test
+    @DisplayName("A name inside an archive never climbs out of the export, however it hides the dots")
+    void archiveNamesNeverClimbOut() {
+        assertEquals("f/a/b", ResultArchive.join("f", "a/ ../b"));
+        assertEquals("f/a/b", ResultArchive.join("f", "a/.. /b"));
+        assertEquals("f/a/_/b", ResultArchive.join("f", "a/.../b"));
+        assertEquals("f/a/b", ResultArchive.join("f", "..\\ ..\\a/./b"));
+        Map<String, String> tops = ResultArchive.topFolders(Collections.singletonList("/mnt/z"));
+        assertEquals("b/c.txt", ResultArchive.entryName("/mnt/z/ ../b/c.txt", Collections.singletonList("/mnt/z"), tops));
+    }
+
+    @Test
+    @DisplayName("A file that unpacks into more than its archive declares stops at the declared size")
+    void aDecompressionBombStopsAtTheDeclaredSize() throws IOException {
+        Path root = temp.resolve("Zakazky");
+        Path bomb = root.resolve("bomba.zip");
+        StringBuilder big = new StringBuilder();
+        for (int i = 0; i < 100_000; i++) {
+            big.append('x');
+        }
+        zip(bomb, "velky.txt", big.toString());
+        // Make the table of contents claim 10 bytes, as a crafted archive would.
+        byte[] bytes = Files.readAllBytes(bomb);
+        for (int i = 0; i + 4 <= bytes.length; i++) {
+            if (bytes[i] == 0x50 && bytes[i + 1] == 0x4b && bytes[i + 2] == 0x01 && bytes[i + 3] == 0x02) {
+                bytes[i + 24] = 10;
+                bytes[i + 25] = 0;
+                bytes[i + 26] = 0;
+                bytes[i + 27] = 0;
+            }
+        }
+        Files.write(bomb, bytes);
+
+        Path target = temp.resolve("nalezy.zip");
+        ResultArchive.Report report = ResultArchive.write(target,
+                Collections.singletonList(archiveResult(bomb, "velky.txt")), roots(root), false, false, true,
+                CancellationToken.none(), SILENT);
+
+        assertEquals(0, report.files());
+        assertTrue(report.bytes() <= 10, "only the declared size: " + report.bytes());
+        assertEquals(1, report.skipped().size());
+        assertTrue(report.skipped().get(0).reason().contains("poškozený"), report.skipped().get(0).reason());
+    }
+
+    @Test
+    @DisplayName("Windows device names, trailing dots and overlong names are made safe to unpack")
+    void namesSafeOnWindows() {
+        assertEquals("f/_CON", ResultArchive.join("f", "CON"));
+        assertEquals("f/_nul.txt", ResultArchive.join("f", "nul.txt"));
+        assertEquals("f/_COM1.log", ResultArchive.join("f", "COM1.log"));
+        assertEquals("f/console.txt", ResultArchive.join("f", "console.txt"));
+        assertEquals("f/a", ResultArchive.join("f", "a. . "));
+        StringBuilder longName = new StringBuilder();
+        for (int i = 0; i < 300; i++) {
+            longName.append('x');
+        }
+        String joined = ResultArchive.join("f", longName + ".docx");
+        assertTrue(joined.endsWith(".docx") && joined.length() <= "f/".length() + 200, joined);
+    }
+
+    @Test
+    @DisplayName("A file in an archive over the search's size limit is not unpacked into the export")
+    void entriesOverTheLimitAreLeftOut() throws IOException {
+        Path root = temp.resolve("Zakazky");
+        Path backup = root.resolve("zaloha.zip");
+        StringBuilder big = new StringBuilder();
+        for (int i = 0; i < 2 * 1024 * 1024; i++) {
+            big.append('0');
+        }
+        zip(backup, "velky.bin", big.toString(), "maly.txt", "zakazka");
+        SearchOptions search = new SearchOptions();
+        search.setRoots(roots(root));
+        search.setQuery("zakazka");
+        search.setMaxFileSizeMb(1);
+
+        ResultArchive.Report report = ResultArchive.write(temp.resolve("nalezy.zip"),
+                Collections.singletonList(archiveResult(backup, "velky.bin", "maly.txt")), roots(root), false, false,
+                true, search, CancellationToken.none(), SILENT);
+
+        assertEquals(1, report.files());
+        assertEquals(1, report.skipped().size());
+        assertTrue(report.skipped().get(0).reason().contains("limit hledání"), report.skipped().get(0).reason());
     }
 }

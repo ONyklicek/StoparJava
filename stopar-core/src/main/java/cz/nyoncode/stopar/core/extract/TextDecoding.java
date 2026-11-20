@@ -16,7 +16,7 @@ import java.nio.charset.StandardCharsets;
  * does not have to be held whole before its first line can be searched.
  */
 @Immutable
-final class TextDecoding {
+public final class TextDecoding {
 
     private static final int PROBE = 64 * 1024;
 
@@ -28,7 +28,7 @@ final class TextDecoding {
         this.bomLength = bomLength;
     }
 
-    static TextDecoding detect(RandomInput input) throws IOException {
+    public static TextDecoding detect(RandomInput input) throws IOException {
         long size = input.length();
         byte[] probe = new byte[(int) Math.min(PROBE, size)];
         int read = 0;
@@ -119,8 +119,13 @@ final class TextDecoding {
         return true;
     }
 
-    Charset charset() {
+    public Charset charset() {
         return charset;
+    }
+
+    /** How many bytes of byte-order mark the text starts with. */
+    public int bomLength() {
+        return bomLength;
     }
 
     /**
@@ -128,7 +133,7 @@ final class TextDecoding {
      * read it in chunks of their own, so it is not buffered again: a 64 kB buffer per file was most of
      * the cost of searching a folder of small text files.
      */
-    Reader open(RandomInput input) throws IOException {
+    public Reader open(RandomInput input) throws IOException {
         return new DecodingReader(input, bomLength, input.length(), charset.newDecoder()
                 .onMalformedInput(CodingErrorAction.REPLACE)
                 .onUnmappableCharacter(CodingErrorAction.REPLACE));

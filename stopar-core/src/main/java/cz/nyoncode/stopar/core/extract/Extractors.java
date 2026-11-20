@@ -151,6 +151,11 @@ public final class Extractors {
     }
 
     /** The crude scan every binary format falls back to. */
+    /** {@code &amp;}, {@code &#x10D;} and the named entities of HTML, as the readers decode them. */
+    public static String decodeEntities(String text) {
+        return HtmlEntities.decode(text);
+    }
+
     public static void binaryScan(RandomInput input, BlockSink sink) throws IOException {
         BinaryScan.scan(input, sink);
     }

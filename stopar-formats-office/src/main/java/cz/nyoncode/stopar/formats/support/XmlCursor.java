@@ -95,7 +95,12 @@ public final class XmlCursor implements Closeable {
      * @throws IOException           when the stream itself fails
      */
     public static XmlCursor open(InputStream part) throws IOException, MalformedXmlException {
-        TrackedStream tracked = new TrackedStream(part);
+        return open(part, MAX_PART_BYTES);
+    }
+
+    /** @param maxBytes the most the part may unpack to before reading it is given up */
+    static XmlCursor open(InputStream part, long maxBytes) throws IOException, MalformedXmlException {
+        TrackedStream tracked = new TrackedStream(part, maxBytes);
         try {
             // The characters are decoded here rather than by the parser: the JDK's parser prints every
             // broken byte sequence to the console, and a damaged document is no reason for that. A broken
@@ -321,17 +326,41 @@ public final class XmlCursor implements Closeable {
     }
 
     /** Remembers whether the bytes underneath failed, which the parser would otherwise hide inside its own exception. */
+    /**
+     * The most one XML part of a document may unpack to. The file size limit is about the file on disk;
+     * a one-megabyte DOCX can unpack into gigabytes of one paragraph, built to take the memory of every
+     * search thread at once. No real document part comes near this.
+     */
+    static final long MAX_PART_BYTES = 256L * 1024 * 1024;
+
     private static final class TrackedStream extends FilterInputStream {
         private @Nullable IOException failure;
+        private long count;
+        private final long max;
 
-        TrackedStream(InputStream in) {
+        TrackedStream(InputStream in, long max) {
             super(in);
+            this.max = max;
+        }
+
+        private void counted(long n) throws IOException {
+            count += n;
+            if (count > max) {
+                IOException tooBig = new IOException("Část dokumentu je po rozbalení větší než "
+                        + Math.max(1, max >> 20) + " MB, dokument je poškozený nebo podvržený.");
+                failure = tooBig;
+                throw tooBig;
+            }
         }
 
         @Override
         public int read() throws IOException {
             try {
-                return super.read();
+                int b = super.read();
+                if (b >= 0) {
+                    counted(1);
+                }
+                return b;
             } catch (IOException e) {
                 failure = e;
                 throw e;
@@ -341,7 +370,11 @@ public final class XmlCursor implements Closeable {
         @Override
         public int read(byte[] b, int off, int len) throws IOException {
             try {
-                return super.read(b, off, len);
+                int n = super.read(b, off, len);
+                if (n > 0) {
+                    counted(n);
+                }
+                return n;
             } catch (IOException e) {
                 failure = e;
                 throw e;

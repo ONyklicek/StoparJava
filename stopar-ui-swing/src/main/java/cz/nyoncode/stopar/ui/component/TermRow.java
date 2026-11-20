@@ -35,6 +35,10 @@ public final class TermRow extends JPanel {
         return field.getText();
     }
 
+    public void setTerm(String term) {
+        field.setText(term);
+    }
+
     public void focusField() {
         field.requestFocusInWindow();
     }

@@ -138,7 +138,7 @@ final class PdfFile implements Resolver {
         long offset = (Long) offsetToken;
         Set<Long> seen = new HashSet<>();
         PdfDict merged = new PdfDict();
-        Xref all = new Xref();
+        Xref all = new Xref(source.length());
         int sections = 0;
         boolean first = true;
         while (offset >= 0 && seen.add(offset) && sections++ < MAX_SECTIONS) {
@@ -211,7 +211,7 @@ final class PdfFile implements Resolver {
             Object object = readIndirect(offset, -1, false);
             if (object instanceof PdfStream) {
                 PdfStream stream = (PdfStream) object;
-                Xref section = new Xref();
+                Xref section = new Xref(source.length());
                 readXrefStream(stream, section, false);
                 return new Section(section, stream.dict);
             }
@@ -220,7 +220,7 @@ final class PdfFile implements Resolver {
     }
 
     private Section readTable(Lexer lexer) {
-        Xref section = new Xref();
+        Xref section = new Xref(source.length());
         while (true) {
             Object token = lexer.next();
             if (token instanceof Keyword && ((Keyword) token).is("trailer")) {
@@ -383,7 +383,7 @@ final class PdfFile implements Resolver {
     private void recover() {
         Recovery found = recovery();
         recoveredStructure = true;
-        Xref rebuilt = new Xref();
+        Xref rebuilt = new Xref(source.length());
         for (Map.Entry<Integer, Long> entry : found.objects.entrySet()) {
             rebuilt.put(entry.getKey(), Xref.OFFSET, entry.getValue(), 0);
         }

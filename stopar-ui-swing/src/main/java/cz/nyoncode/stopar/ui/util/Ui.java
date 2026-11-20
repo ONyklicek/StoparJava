@@ -33,6 +33,24 @@ public final class Ui {
     }
 
     /** An uppercase section caption: "KDE HLEDAT". */
+    /**
+     * Text from a file — a file name, a sheet name, a passage — made safe for a Swing label, button or
+     * tooltip. Swing renders any text that starts with {@code <html>} as HTML, and that HTML can load
+     * images: a workbook with a sheet called {@code <html><img src="file://server/x">} would make
+     * Windows connect to that server and hand it the user's credentials just by being previewed. A
+     * zero-width space in front keeps it plain text and changes nothing that can be seen.
+     */
+    public static String plain(@Nullable String text) {
+        if (text == null) {
+            return "";
+        }
+        int i = 0;
+        while (i < text.length() && Character.isWhitespace(text.charAt(i))) {
+            i++;
+        }
+        return text.regionMatches(true, i, "<html", 0, 5) ? "\u200B" + text : text;
+    }
+
     public static JLabel caption(String text) {
         JLabel label = new ThemedLabel(text, () -> Theme.palette().muted);
         label.setFont(Fonts.caption());

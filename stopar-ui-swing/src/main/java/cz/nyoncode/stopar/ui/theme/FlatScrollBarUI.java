@@ -37,6 +37,12 @@ public final class FlatScrollBarUI extends BasicScrollBarUI {
         return button;
     }
 
+    /** A long list still has a thumb one can see and catch. */
+    @Override
+    protected Dimension getMinimumThumbSize() {
+        return new Dimension(24, 24);
+    }
+
     @Override
     protected void paintTrack(Graphics g, JComponent c, Rectangle trackBounds) {
         g.setColor(c.getParent() == null ? Theme.palette().surface : c.getParent().getBackground());

@@ -40,7 +40,10 @@ class ArchiveTest {
         assertTrue(notices.stream().anyMatch(n -> n.reason.contains("tajne.txt") && n.reason.contains("heslem")
                 && n.kind == SkipReason.UNREADABLE), notices.toString());
         assertEquals("Soubor „tajne.txt“ v archivu je chráněný heslem, přečíst ho nejde.", notices.get(0).reason);
-        assertFalse(blocks.stream().anyMatch(b -> b.location().contains("tajne.txt")));
+        // Only its name, which is readable without the password; nothing from inside.
+        assertFalse(blocks.stream().anyMatch(b -> b.location().contains("tajne.txt")
+                && !b.location().equals("[zip] tajne.txt → Název souboru")));
+        assertTrue(blocks.stream().anyMatch(b -> b.location().equals("[zip] tajne.txt → Název souboru")));
         // the archive stays half readable
         assertTrue(blocks.stream().anyMatch(b -> b.location().equals("[zip] verejne.txt → Řádek 1")));
     }
@@ -54,7 +57,7 @@ class ArchiveTest {
         List<TextBlock> blocks = blocks(".zip", outer, Documents.options(), notices);
 
         assertEquals(1, notices.size());
-        assertEquals("Archiv „vnitrni.zip“ je uvnitř jiného archivu; hlouběji se nehledá.", notices.get(0).reason);
+        assertEquals("Archiv „slozka/vnitrni.zip“ je uvnitř jiného archivu; hlouběji se nehledá.", notices.get(0).reason);
         assertEquals(SkipReason.UNREADABLE, notices.get(0).kind);
         assertTrue(blocks.stream().anyMatch(b -> b.location().contains("popis.txt") && b.text().contains("faktura")));
     }
@@ -115,7 +118,8 @@ class ArchiveTest {
         both.setMode(SearchMode.BOTH);
         List<TextBlock> named = blocks(".zip", archive, both, new ArrayList<>());
         assertEquals(1, named.size());
-        assertEquals("[zip] zakazka-2026.dwg → Název souboru", named.get(0).location());
+        // The path inside the archive, so two files of one name in two of its folders tell apart.
+        assertEquals("[zip] vykresy/zakazka-2026.dwg → Název souboru", named.get(0).location());
         assertEquals("zakazka-2026.dwg", named.get(0).text());
 
         SearchOptions content = Documents.options();

@@ -8,6 +8,7 @@ import cz.nyoncode.stopar.core.extract.ReadContext;
 import cz.nyoncode.stopar.core.io.FileInput;
 import cz.nyoncode.stopar.core.io.RandomInput;
 import cz.nyoncode.stopar.core.io.WindowsErrors;
+import cz.nyoncode.stopar.core.io.ZipArchive;
 import cz.nyoncode.stopar.core.model.FileResult;
 import cz.nyoncode.stopar.core.model.Locations;
 import cz.nyoncode.stopar.core.model.MatchSpan;
@@ -18,8 +19,6 @@ import cz.nyoncode.stopar.core.model.ScanProgress;
 import cz.nyoncode.stopar.core.model.SearchMode;
 import cz.nyoncode.stopar.core.model.SearchSummary;
 import cz.nyoncode.stopar.core.model.SkipReason;
-import cz.nyoncode.stopar.core.query.Query;
-import cz.nyoncode.stopar.core.query.QueryMatcher;
 import cz.nyoncode.stopar.core.util.CancellationToken;
 import cz.nyoncode.stopar.core.util.CancelledException;
 import cz.nyoncode.stopar.core.util.FileNames;
@@ -103,16 +102,7 @@ public final class SearchEngine {
         // character to last, so faktura*2026*.pdf has to end in .pdf.
         boolean nameMask = options.getMode() == SearchMode.FILE_NAMES;
 
-        List<String> terms = options.termList();
-        Query composed = options.getComposed();
-        TextMatcher matcher;
-        if (composed != null && !composed.isEmpty()) {
-            matcher = new QueryMatcher(composed, options);
-        } else if (terms.size() > 1) {
-            matcher = new TermMatcher(options, nameMask);
-        } else {
-            matcher = new ExpressionMatcher(options.forTerm(terms.size() == 1 ? terms.get(0) : options.getQuery()), nameMask);
-        }
+        TextMatcher matcher = Matchers.of(options, nameMask);
 
         List<String> roots = options.rootList();
         AtomicInteger processed = new AtomicInteger();
@@ -244,6 +234,17 @@ public final class SearchEngine {
             }
         }
 
+        // Names only, but a ZIP is a folder to whoever packed it: the names inside count too. Only the
+        // table of contents is read, nothing is unpacked.
+        if (options.getMode() == SearchMode.FILE_NAMES && options.isSearchZip() && ".zip".equals(extension)) {
+            try {
+                matchArchiveNames(result, path, matcher, tally, options, problems);
+            } catch (QueryTooSlowException e) {
+                problems.tooSlowToFinish(location, e.getMessage());
+                return null;
+            }
+        }
+
         int nameHits = result.occurrences().size();
 
         if (options.getMode() != SearchMode.FILE_NAMES && extractors.canRead(extension, options)) {
@@ -260,7 +261,7 @@ public final class SearchEngine {
 
         // Nothing was read from inside: either the file matched by name only, or the content could not
         // be read. The preview panel says which.
-        result.setNameOnly(result.occurrences().size() == nameHits);
+        result.setNameOnly(result.occurrences().size() == nameHits && !hasArchiveHit(result));
 
         // The folder name is the last resort, and only for a file nothing else matched: otherwise every
         // file under a folder called "2026" would answer a search for 2026.
@@ -292,6 +293,50 @@ public final class SearchEngine {
         }
         result.addHits(spans.size());
         result.occurrences().add(new Occurrence(Locations.FILE_NAME, name, spans, -1));
+    }
+
+    /** Every name in the archive's table of contents, as the content search would report them. */
+    private static void matchArchiveNames(FileResult result, Path path, TextMatcher matcher, boolean @Nullable [] tally,
+                                          SearchOptions options, Problems problems) {
+        String location = path.toString();
+        try (RandomInput file = new FileInput(path)) {
+            ZipArchive zip;
+            try {
+                zip = ZipArchive.open(file);
+            } catch (FileSystemException e) {
+                throw e;
+            } catch (IOException | RuntimeException e) {
+                // not an archive after all: only its own name counts
+                return;
+            }
+            for (ZipArchive.Entry entry : zip.entries()) {
+                String name = entry.name();
+                if (name.isEmpty() || entry.isDirectory()) {
+                    continue;
+                }
+                List<MatchSpan> spans = run(matcher, name, tally);
+                if (spans.isEmpty()) {
+                    continue;
+                }
+                result.addHits(spans.size());
+                if (result.keptMatches() + spans.size() > options.getMaxHitsPerFile()) {
+                    continue;
+                }
+                result.occurrences().add(new Occurrence(Locations.inArchive(entry.fullName()) + Locations.FILE_NAME,
+                        name, spans, -1));
+            }
+        } catch (IOException | RuntimeException e) {
+            problems.error(location, describe(e));
+        }
+    }
+
+    private static boolean hasArchiveHit(FileResult result) {
+        for (Occurrence occurrence : result.occurrences()) {
+            if (Locations.archiveEntry(occurrence.location()) != null) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static void matchFolder(FileResult result, Path path, List<String> roots, TextMatcher matcher,

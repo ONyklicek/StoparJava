@@ -178,3 +178,51 @@ přeskočených souborů to uvede.
 
 Testy jen pro Windows se na jiných systémech přeskočí a běží v CI na `windows-latest`. Tamní runner je
 anglický, takže české texty chyb ověřují jen testy s texty předanými ručně.
+
+## Čtečka logů
+
+`cz.nyoncode.stopar.core.log.LogFollower` sleduje log, do kterého někdo právě zapisuje. Zásada je stejná
+jako jinde: **soubor se mezi dvěma pohledy nedrží otevřený.**
+
+* Okno se podívá každých 500 ms. Nejdřív `Files.readAttributes` (velikost, čas změny, `fileKey`). To
+  soubor ke čtení neotevírá; když se nic nezměnilo, tím pohled končí (asi 0,01 ms).
+* Když se změnil, otevře se přes `FileChannel.open(READ)` – na Windows se sdílením čtení, zápisu
+  i mazání – přečtou se jen bajty od posledního celého řádku do konce (nejvýš 16 MB najednou, zbytek při
+  dalším pohledu) a kanál se v tomtéž volání zavře. Logger mezitím píše dál, rotace může soubor
+  přejmenovat i smazat.
+* Rozepsaný poslední řádek (bez konce řádku) se ukáže, ale nepočítá se za přečtený: při dalším pohledu
+  přijde znovu celý.
+* **Zkrácení nebo nahrazení** se pozná podle toho, že je soubor kratší než přečtená část, má jiný
+  `fileKey` (inode mimo Windows), nebo se změnilo prvních 64 bajtů. Pak se čte znovu od začátku.
+* **Rotace stylem přejmenovat a vytvořit nový**: dokud soubor neexistuje, okno hlásí, že čeká; nový
+  soubor se načte od začátku.
+* Kódování se určí stejně jako při hledání (`TextDecoding`: BOM, UTF‑8, jinak CP1250); UTF‑16 s BOM
+  se dělí na řádky po dvoubajtových jednotkách.
+* Z velkého souboru se při otevření čte jen konec (`DEFAULT_TAIL` = 32 MB) od prvního celého řádku.
+  Okno drží nejvýš milion řádků, starší zahazuje.
+
+`LogFollower` je jediná třída jádra kromě `FileInput` a `WindowsErrors`, která otevírá soubor přímo
+(`ConventionsTest` ji má na seznamu): `FileInput` zafixuje délku při otevření, kdežto sledování čte
+právě to, co přibylo za ní.
+
+Úrovně (`Highlighter.level`) se hledají u začátku řádku jako samostatné slovo – `ERROR`, `[warn]`,
+`level=info`, `SEVERE` – ne kdekoli ve zprávě. Řádek bez úrovně, který nezačíná časem (výpis zásobníku,
+`Caused by:`, druhý řádek zprávy), patří k záznamu nad ním a přebírá jeho úroveň. Rozpoznání běží ve
+vlákně, které soubor čte, ne ve vlákně okna. 80 MB log (posledních 32 MB, 171 000 řádků) se načte
+za 2,4 s na studené JVM.
+
+## Náhled textových souborů
+
+U formátů, kde je umístění nálezu skutečné číslo řádku (`TextReaders.PLAIN` a `TextReaders.XML`),
+čte náhled `Sources.read` přímo řádky souboru kolem nálezu (v panelu 12 na každou stranu, v samostatném
+okně víc) a vyznačí v nich nálezy stejným matcherem, jakým se hledalo (`Matchers.of`). Barvy podle druhu
+souboru dává `Highlighter` (XML, JSON, klíč=hodnota, kód, skripty, SQL, logy).
+
+Řádek delší než 1 200 znaků se ukáže jako výřez kolem nálezu. Je-li to XML nebo JSON, výřez 6 000 znaků
+kolem nálezu se naformátuje (`Pretty`): XML začíná na značce, JSON na klíči objektu, aby se uvozovky
+nečetly obráceně.
+
+Datové XML (`TextReaders.XML`: .xml, .xsd, .xslt, .config, .csproj, .wsdl, .isdoc …) se od této verze
+čte po řádcích tak, jak je zapsané, jen s dekódovanými entitami – hledá se tedy i v názvech elementů
+a atributů. Webové stránky (`MARKUP`) se dál čtou bez značek.
+
