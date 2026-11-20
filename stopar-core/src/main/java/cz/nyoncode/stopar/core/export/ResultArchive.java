@@ -1,8 +1,13 @@
 package cz.nyoncode.stopar.core.export;
 
 import cz.nyoncode.stopar.core.annotation.Immutable;
+import cz.nyoncode.stopar.core.annotation.Nullable;
 import cz.nyoncode.stopar.core.io.FileInput;
+import cz.nyoncode.stopar.core.io.RandomInput;
+import cz.nyoncode.stopar.core.io.ZipArchive;
 import cz.nyoncode.stopar.core.model.FileResult;
+import cz.nyoncode.stopar.core.model.Locations;
+import cz.nyoncode.stopar.core.model.Occurrence;
 import cz.nyoncode.stopar.core.model.ScanError;
 import cz.nyoncode.stopar.core.search.SearchEngine;
 import cz.nyoncode.stopar.core.search.SearchOptions;
@@ -13,6 +18,7 @@ import cz.nyoncode.stopar.core.util.Texts;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
@@ -20,8 +26,10 @@ import java.nio.file.Paths;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.FileTime;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -42,6 +50,9 @@ public final class ResultArchive {
 
     /** The list of findings written into the archive beside the files. */
     public static final String LIST_NAME = "nalezy.csv";
+
+    /** What was searched for, when and where, and where each packed file came from. */
+    public static final String RECORD_NAME = "zaznam-hledani.txt";
 
     /** Where files from outside every searched folder go. */
     static final String OUTSIDE = "ostatní";
@@ -84,17 +95,30 @@ public final class ResultArchive {
         }
     }
 
+    /** Writes the archive without a record of the search; see the full overload. */
+    public static Report write(Path target, List<FileResult> results, List<String> roots, boolean withList,
+                               boolean allHits, boolean withText, CancellationToken token, Progress progress)
+            throws IOException {
+        return write(target, results, roots, withList, allHits, withText, null, token, progress);
+    }
+
     /**
      * Writes the archive.
      *
+     * <p>A ZIP that was found only for what is inside it is not packed whole: the files in it that
+     * matched are taken out and packed on their own, under a folder named after the archive. Packing
+     * a 2 GB backup because one file in it has the word in it is not what anybody asked for.
+     *
      * @param roots    the folders the search walked; entry paths are relative to them
      * @param withList whether the archive also carries the list of findings as CSV
+     * @param search   what was searched for; when given, the archive carries a record of the search
+     *                 with the place each packed file came from
      * @throws IOException                                     when the archive itself cannot be written
      * @throws cz.nyoncode.stopar.core.util.CancelledException when cancelled; nothing is left behind
      */
     public static Report write(Path target, List<FileResult> results, List<String> roots, boolean withList,
-                               boolean allHits, boolean withText, CancellationToken token, Progress progress)
-            throws IOException {
+                               boolean allHits, boolean withText, @Nullable SearchOptions search,
+                               CancellationToken token, Progress progress) throws IOException {
         Path absolute = target.toAbsolutePath();
         Path folder = absolute.getParent();
         Path temporary = folder == null
@@ -102,6 +126,7 @@ public final class ResultArchive {
                 : Files.createTempFile(folder, ".stopar-", ".part");
 
         List<ScanError> skipped = new ArrayList<>();
+        List<String[]> packedFrom = new ArrayList<>();
         int packed = 0;
         long bytes = 0;
 
@@ -119,6 +144,14 @@ public final class ResultArchive {
                     progress.file(done, results.size(), result.fullPath());
                     done++;
 
+                    List<String> entries = entriesOnly(result);
+                    if (!entries.isEmpty()) {
+                        Packed taken = packEntries(zip, result, entries, roots, tops, used, buffer, token, skipped, packedFrom);
+                        packed += taken.files;
+                        bytes += taken.bytes;
+                        continue;
+                    }
+
                     Path source = Paths.get(result.fullPath());
                     InputStream in;
                     try {
@@ -134,27 +167,21 @@ public final class ResultArchive {
 
                     String name = unique(entryName(result.fullPath(), roots, tops), used);
                     ZipEntry entry = new ZipEntry(name);
-                    try {
-                        FileTime modified = Files.getLastModifiedTime(source);
-                        entry.setTime(modified.toMillis());
-                    } catch (IOException e) {
-                        // the entry keeps the time of packing
+                    long time = modifiedTime(source);
+                    if (time != FileResult.UNKNOWN_TIME) {
+                        entry.setTime(time);
                     }
 
                     try (InputStream input = in) {
                         zip.putNextEntry(entry);
-                        long written = 0;
-                        try {
-                            int n;
-                            while ((n = input.read(buffer)) > 0) {
-                                token.throwIfCancelled();
-                                zip.write(buffer, 0, n);
-                                written += n;
-                            }
+                        long written = copy(input, zip, buffer, token);
+                        if (written >= 0) {
                             packed++;
-                        } catch (IOException e) {
+                            packedFrom.add(new String[] {name, result.fullPath()});
+                        } else {
                             // An entry cannot be taken back out of a ZIP stream once started; what was
                             // read stays, and the list says the file is not whole.
+                            written = -written - 1;
                             skipped.add(new ScanError(result.fullPath(),
                                     "Soubor se nepodařilo přečíst celý, v archivu je jen jeho část."));
                         }
@@ -163,9 +190,18 @@ public final class ResultArchive {
                     }
                 }
 
-                if (withList) {
-                    zip.putNextEntry(new ZipEntry(unique(LIST_NAME, used)));
+                // Named after the files: a found file called nalezy.csv keeps its name, the list is renumbered.
+                String listName = withList ? unique(LIST_NAME, used) : null;
+                String recordName = search == null ? null : unique(RECORD_NAME, used);
+                if (listName != null) {
+                    zip.putNextEntry(new ZipEntry(listName));
                     new CsvResultWriter().write(ExportTable.of(results, allHits, withText), new NonClosing(zip));
+                    zip.closeEntry();
+                }
+                if (recordName != null) {
+                    zip.putNextEntry(new ZipEntry(recordName));
+                    zip.write(SearchRecord.text(search, results.size(), packedFrom, skipped, listName)
+                            .getBytes(StandardCharsets.UTF_8));
                     zip.closeEntry();
                 }
                 progress.file(results.size(), results.size(), "");
@@ -175,6 +211,149 @@ public final class ResultArchive {
             Files.deleteIfExists(temporary);
         }
         return new Report(packed, bytes, skipped);
+    }
+
+    /** How much one archive gave. */
+    private static final class Packed {
+        int files;
+        long bytes;
+    }
+
+    /**
+     * The files inside an archive that matched, when nothing about the archive itself did — not its
+     * name and not the name of its folder. Empty otherwise: then the archive is what was found.
+     */
+    static List<String> entriesOnly(FileResult result) {
+        Set<String> entries = new LinkedHashSet<>();
+        for (Occurrence occurrence : result.occurrences()) {
+            String entry = Locations.archiveEntry(occurrence.location());
+            if (entry == null) {
+                return Collections.emptyList();
+            }
+            entries.add(entry);
+        }
+        return new ArrayList<>(entries);
+    }
+
+    /** Takes the matched files out of the archive into {@code <archive name> (zip)/<path inside>}. */
+    private static Packed packEntries(ZipOutputStream zip, FileResult result, List<String> entries, List<String> roots,
+                                      Map<String, String> tops, Set<String> used, byte[] buffer, CancellationToken token,
+                                      List<ScanError> skipped, List<String[]> packedFrom) throws IOException {
+        Packed packed = new Packed();
+        Path source = Paths.get(result.fullPath());
+        String folder = archiveFolder(entryName(result.fullPath(), roots, tops));
+        long time = modifiedTime(source);
+
+        RandomInput input;
+        try {
+            input = new FileInput(source);
+        } catch (NoSuchFileException e) {
+            skipped.add(new ScanError(result.fullPath(), "Soubor už neexistuje."));
+            return packed;
+        } catch (IOException | SecurityException e) {
+            skipped.add(new ScanError(result.fullPath(), SearchEngine.describe(e)));
+            return packed;
+        }
+        try (RandomInput file = input) {
+            ZipArchive archive;
+            try {
+                archive = ZipArchive.open(file);
+            } catch (IOException | RuntimeException e) {
+                skipped.add(new ScanError(result.fullPath(), "Archiv se nepodařilo otevřít."));
+                return packed;
+            }
+            for (String path : entries) {
+                token.throwIfCancelled();
+                String origin = result.fullPath() + " → " + path;
+                ZipArchive.Entry inside = archive.entry(path);
+                if (inside == null) {
+                    skipped.add(new ScanError(origin, "Soubor v archivu už není."));
+                    continue;
+                }
+                InputStream in;
+                try {
+                    in = archive.open(inside);
+                } catch (IOException | RuntimeException e) {
+                    skipped.add(new ScanError(origin, inside.isEncrypted()
+                            ? "Soubor v archivu je chráněný heslem." : "Soubor v archivu se nepodařilo rozbalit."));
+                    continue;
+                }
+                String name = unique(join(folder, path), used);
+                ZipEntry entry = new ZipEntry(name);
+                if (time != FileResult.UNKNOWN_TIME) {
+                    entry.setTime(time);
+                }
+                try (InputStream stream = in) {
+                    zip.putNextEntry(entry);
+                    long written = copy(stream, zip, buffer, token);
+                    if (written >= 0) {
+                        packed.files++;
+                        packedFrom.add(new String[] {name, origin});
+                    } else {
+                        written = -written - 1;
+                        skipped.add(new ScanError(origin, "Soubor se nepodařilo rozbalit celý, v archivu je jen jeho část."));
+                    }
+                    packed.bytes += written;
+                    zip.closeEntry();
+                }
+            }
+        }
+        return packed;
+    }
+
+    /** {@code projekty/zalohy.zip} becomes the folder {@code projekty/zalohy (zip)}. */
+    static String archiveFolder(String archiveEntryName) {
+        String name = archiveEntryName;
+        if (Texts.endsWithIgnoreCase(name, ".zip")) {
+            name = name.substring(0, name.length() - 4);
+        }
+        return name + " (zip)";
+    }
+
+    /** A path from inside an archive under a folder of this archive, with nothing that climbs out of it. */
+    static String join(String folder, String inside) {
+        StringBuilder name = new StringBuilder(folder);
+        for (String segment : inside.split("[\\/]+")) {
+            if (segment.isEmpty() || segment.equals(".") || segment.equals("..")) {
+                continue;
+            }
+            name.append('/').append(safeSegment(segment));
+        }
+        return name.toString();
+    }
+
+    /**
+     * Copies everything; the count of bytes, or {@code -(count + 1)} when reading failed part-way.
+     *
+     * @throws IOException when the archive being written fails
+     */
+    private static long copy(InputStream input, ZipOutputStream zip, byte[] buffer, CancellationToken token)
+            throws IOException {
+        long written = 0;
+        while (true) {
+            int n;
+            try {
+                n = input.read(buffer);
+            } catch (IOException e) {
+                return -written - 1;
+            }
+            if (n < 0) {
+                return written;
+            }
+            token.throwIfCancelled();
+            zip.write(buffer, 0, n);
+            written += n;
+        }
+    }
+
+    private static long modifiedTime(Path source) {
+        try {
+            FileTime modified = Files.getLastModifiedTime(source);
+            return modified.toMillis();
+        } catch (IOException | RuntimeException e) {
+            // the entry keeps the time of packing
+            return FileResult.UNKNOWN_TIME;
+        }
     }
 
     /**

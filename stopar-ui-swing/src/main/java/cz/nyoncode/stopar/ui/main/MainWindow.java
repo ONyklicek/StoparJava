@@ -8,6 +8,7 @@ import cz.nyoncode.stopar.core.export.ResultWriter;
 import cz.nyoncode.stopar.core.export.ResultWriters;
 import cz.nyoncode.stopar.core.extract.Extractors;
 import cz.nyoncode.stopar.core.model.FileResult;
+import cz.nyoncode.stopar.core.model.Occurrence;
 import cz.nyoncode.stopar.core.model.Hit;
 import cz.nyoncode.stopar.core.model.ScanError;
 import cz.nyoncode.stopar.core.model.ScanPhase;
@@ -28,6 +29,7 @@ import cz.nyoncode.stopar.ui.component.Notice;
 import cz.nyoncode.stopar.ui.dialog.HelpWindow;
 import cz.nyoncode.stopar.ui.dialog.QueryBuilderDialog;
 import cz.nyoncode.stopar.ui.dialog.RegexHelpPopup;
+import cz.nyoncode.stopar.ui.log.LogWindow;
 import cz.nyoncode.stopar.ui.theme.FlatButtonUI;
 import cz.nyoncode.stopar.ui.theme.Fonts;
 import cz.nyoncode.stopar.ui.theme.Icons;
@@ -125,6 +127,8 @@ public final class MainWindow extends JFrame {
     /** Told when a search starts, so work started ahead of it (warming up at start-up) makes way. */
     private transient @Nullable Runnable searchStarting;
     private transient List<String> lastRoots = new ArrayList<>();
+    /** The search the table shows the results of; the archive carries a record of it. */
+    private transient @Nullable SearchOptions lastOptions;
     private long totalHits;
 
     public MainWindow(AppSettings settings) {
@@ -188,7 +192,7 @@ public final class MainWindow extends JFrame {
                 showNotice(message);
             }
         });
-        status = new StatusBar(this::toggleErrors, () -> openHelp(null), this::applyTheme);
+        status = new StatusBar(this::toggleErrors, () -> openHelp(null), () -> LogWindow.choose(this), this::applyTheme);
 
         drain = new Timer(200, e -> drainTick());
 
@@ -231,6 +235,7 @@ public final class MainWindow extends JFrame {
                 FileResult selected = results.selected();
                 showPreviewCard(selected != null);
                 preview.show(selected, 0, 0);
+                logReader.setVisible(selected != null && LogWindow.suits(selected));
             } else if (!e.getValueIsAdjusting()) {
                 showPreviewCard(results.selected() != null);
             }
@@ -249,6 +254,14 @@ public final class MainWindow extends JFrame {
     }
 
     private boolean selecting;
+    private final JButton logReader = Ui.button("Čtečka logů", null, e -> openPreviewedLog());
+
+    private void openPreviewedLog() {
+        FileResult file = preview.file();
+        if (file != null) {
+            openLog(file);
+        }
+    }
 
     // ---------------------------------------------------------------- layout
 
@@ -280,7 +293,7 @@ public final class MainWindow extends JFrame {
         }
         JButton archive = Ui.button("Zabalit do ZIP", null, e -> archive());
         archive.setIcon(Icons.glyph(Icons.Glyph.ARCHIVE, 15));
-        archive.setToolTipText("Zabalit nalezené soubory do jednoho archivu ZIP");
+        archive.setToolTipText("Zabalit nalezené soubory do jednoho archivu ZIP se záznamem o hledání; z prohledaných archivů jen soubory, které odpovídají");
         exportButtons.add(archive);
         right.add(archive);
         header.add(right, BorderLayout.EAST);
@@ -397,6 +410,9 @@ public final class MainWindow extends JFrame {
         open.addActionListener(e -> openFile(row));
         JMenuItem reveal = new JMenuItem("Otevřít umístění");
         reveal.addActionListener(e -> revealFile(row));
+        JMenuItem log = new JMenuItem("Otevřít ve čtečce logů");
+        log.setEnabled(LogWindow.suits(row));
+        log.addActionListener(e -> openLog(row));
         JMenuItem copyPath = new JMenuItem("Kopírovat celou cestu");
         copyPath.addActionListener(e -> copy(row.fullPath()));
         JMenuItem copyPreview = new JMenuItem("Kopírovat náhled");
@@ -406,6 +422,7 @@ public final class MainWindow extends JFrame {
         });
         menu.add(open);
         menu.add(reveal);
+        menu.add(log);
         menu.addSeparator();
         menu.add(copyPath);
         menu.add(copyPreview);
@@ -428,11 +445,14 @@ public final class MainWindow extends JFrame {
                 revealFile(file);
             }
         });
+        logReader.setToolTipText("Otevřít ve čtečce logů: barevně, s filtrem úrovní a průběžným sledováním (Ctrl+L)");
+        logReader.setVisible(false);
         JButton detach = Ui.iconButton(Icons.Glyph.DETACH, "Náhled v samostatném okně (Ctrl+P)", null, e -> detachPreview());
         JPanel footer = Card.clear(new BorderLayout());
         JPanel buttons = Card.clear(new FlowLayout(FlowLayout.LEFT, 8, 0));
         buttons.add(open);
         buttons.add(reveal);
+        buttons.add(logReader);
         footer.add(buttons, BorderLayout.WEST);
         footer.add(detach, BorderLayout.EAST);
         card.add(footer, BorderLayout.SOUTH);
@@ -531,6 +551,7 @@ public final class MainWindow extends JFrame {
         form.refreshHistory();
 
         lastRoots = roots;
+        lastOptions = options;
         preview.setRanMode(options.getMode());
         preview.forget();
         results.clear();
@@ -656,15 +677,19 @@ public final class MainWindow extends JFrame {
             batch.add(result);
             totalHits += result.hitCount();
         }
-        FileResult selected = results.selected();
-        selecting = true;
-        try {
-            results.addAll(batch);
-            if (selected != null) {
-                results.select(selected);
+        if (!batch.isEmpty()) {
+            // The row somebody picked stays picked as rows stream in, but the view stays where it was
+            // scrolled to: jumping back to the selection every tick made the table impossible to scroll.
+            FileResult selected = results.selected();
+            selecting = true;
+            try {
+                results.addAll(batch);
+                if (selected != null && results.selected() != selected) {
+                    results.select(selected, false);
+                }
+            } finally {
+                selecting = false;
             }
-        } finally {
-            selecting = false;
         }
         ScanError error;
         boolean newErrors = false;
@@ -793,6 +818,35 @@ public final class MainWindow extends JFrame {
         }
     }
 
+    /** The log reader on a found file, at the line being previewed, with what was searched for marked. */
+    private void openLog(FileResult row) {
+        File file = new File(row.fullPath());
+        if (!file.exists()) {
+            showNotice("Soubor už neexistuje: " + row.fileName());
+            return;
+        }
+        int line = 0;
+        Occurrence shown = preview.file() == row ? preview.occurrence() : row.firstOccurrence();
+        if (shown != null && shown.location().startsWith("Řádek ")) {
+            try {
+                line = Integer.parseInt(shown.location().substring("Řádek ".length()).trim());
+            } catch (NumberFormatException e) {
+                line = 0;
+            }
+        }
+        LogWindow.open(this, file.toPath(), searchedText(), line);
+    }
+
+    /** What the last search looked for, as plain text the reader can mark; null when it was not plain text. */
+    private @Nullable String searchedText() {
+        SearchOptions options = lastOptions;
+        if (options == null || options.isUseRegex() || options.getComposed() != null) {
+            return null;
+        }
+        List<String> terms = options.termList();
+        return terms.isEmpty() ? null : terms.get(0);
+    }
+
     private void revealFile(FileResult row) {
         try {
             Desktops.reveal(new File(row.fullPath()));
@@ -846,6 +900,7 @@ public final class MainWindow extends JFrame {
             return;
         }
         List<String> roots = new ArrayList<>(lastRoots);
+        SearchOptions search = lastOptions;
         boolean all = allHits.isSelected();
         boolean text = !withoutText.isSelected();
         boolean withList = settings.isArchiveWithList();
@@ -854,7 +909,7 @@ public final class MainWindow extends JFrame {
         List<ScanError> skipped = new ArrayList<>();
         runInBackground(() -> {
             try {
-                ResultArchive.Report report = ResultArchive.write(target.toPath(), rows, roots, withList, all, text, token,
+                ResultArchive.Report report = ResultArchive.write(target.toPath(), rows, roots, withList, all, text, search, token,
                         (done, total, path) -> SwingUtilities.invokeLater(() -> {
                             status.setProgress(total == 0 ? 100 : done * 100.0 / total);
                             status.setCurrentFile(path);
@@ -1018,6 +1073,12 @@ public final class MainWindow extends JFrame {
         Ui.key(getRootPane(), "F3", "next", () -> preview.step(1));
         Ui.key(getRootPane(), "shift F3", "previous", () -> preview.step(-1));
         Ui.key(getRootPane(), "ctrl P", "detach", this::detachPreview);
+        Ui.key(getRootPane(), "ctrl L", "log", () -> {
+            FileResult row = results.selected();
+            if (row != null && LogWindow.suits(row)) {
+                openLog(row);
+            }
+        });
         Ui.key(getRootPane(), "ctrl F", "find", form::focusQuery);
         Ui.key(getRootPane(), "meta F", "find-mac", form::focusQuery);
         Ui.key(getRootPane(), "ENTER", "search", () -> {

@@ -6,12 +6,14 @@ import cz.nyoncode.stopar.core.model.FileResult;
 import cz.nyoncode.stopar.core.model.MatchSpan;
 import cz.nyoncode.stopar.core.model.Occurrence;
 import cz.nyoncode.stopar.core.preview.SheetSlice;
+import cz.nyoncode.stopar.core.preview.SourceSlice;
 import cz.nyoncode.stopar.core.preview.Surroundings;
 import cz.nyoncode.stopar.ui.component.Card;
 import cz.nyoncode.stopar.ui.component.Elide;
 import cz.nyoncode.stopar.ui.component.OccurrenceMap;
 import cz.nyoncode.stopar.ui.component.PassageView;
 import cz.nyoncode.stopar.ui.component.SheetView;
+import cz.nyoncode.stopar.ui.component.SourceView;
 import cz.nyoncode.stopar.ui.component.WrapLayout;
 import cz.nyoncode.stopar.ui.theme.FlatButtonUI;
 import cz.nyoncode.stopar.ui.theme.Fonts;
@@ -49,6 +51,7 @@ final class PreviewPane extends JPanel {
     private static final String PASSAGE = "passage";
     private static final String SHEET = "sheet";
     private static final String MESSAGE = "message";
+    private static final String SOURCE = "source";
 
     private final JLabel fileName = Ui.heading("", 14f);
     private final JLabel folder = new Ui.ThemedLabel("", () -> Theme.palette().faint);
@@ -57,6 +60,8 @@ final class PreviewPane extends JPanel {
     private final OccurrenceMap map;
     private final PassageView passage;
     private final SheetView sheet = new SheetView();
+    private final SourceView source;
+    private final JScrollPane sourceScroll;
     private final JScrollPane scroll;
     private final JPanel bodyCards = Card.clear(new CardLayout());
     private final JLabel messageTitle = Ui.heading("", 13.5f);
@@ -68,6 +73,7 @@ final class PreviewPane extends JPanel {
     private transient IntConsumer onJump = index -> {
     };
     private boolean showEmptyColumns = true;
+    private boolean sourceShown;
     private String folderText = "";
 
     PreviewPane(float fontSize, float lineSpacing, int visibleColumns, int mapWidth, @Nullable JComponent headerExtra) {
@@ -76,6 +82,7 @@ final class PreviewPane extends JPanel {
         this.visibleColumns = visibleColumns;
         map = new OccurrenceMap(mapWidth);
         passage = new PassageView(fontSize, lineSpacing);
+        source = new SourceView(Math.max(11.5f, fontSize - 1f));
 
         folder.setFont(Fonts.mono(11f));
         counter.setFont(Fonts.mono(12f));
@@ -129,6 +136,17 @@ final class PreviewPane extends JPanel {
         });
         sheetHolder.add(sheetScroll, BorderLayout.CENTER);
 
+        sourceScroll = new JScrollPane(source, ScrollPaneConstants.VERTICAL_SCROLLBAR_AS_NEEDED,
+                ScrollPaneConstants.HORIZONTAL_SCROLLBAR_AS_NEEDED);
+        sourceScroll.setBorder(BorderFactory.createLineBorder(Theme.palette().border));
+        sourceScroll.getViewport().setBackground(Theme.palette().surface);
+        sourceScroll.getVerticalScrollBar().setUnitIncrement(16);
+        sourceScroll.getHorizontalScrollBar().setUnitIncrement(16);
+        Theme.onChange(() -> {
+            sourceScroll.setBorder(BorderFactory.createLineBorder(Theme.palette().border));
+            sourceScroll.getViewport().setBackground(Theme.palette().surface);
+        });
+
         JPanel message = Card.clear(null);
         message.setLayout(new javax.swing.BoxLayout(message, javax.swing.BoxLayout.Y_AXIS));
         message.setBorder(BorderFactory.createEmptyBorder(24, 4, 0, 4));
@@ -139,6 +157,7 @@ final class PreviewPane extends JPanel {
         bodyCards.add(scroll, PASSAGE);
         bodyCards.add(sheetHolder, SHEET);
         bodyCards.add(message, MESSAGE);
+        bodyCards.add(sourceScroll, SOURCE);
 
         JPanel body = Card.clear(new BorderLayout(6, 0));
         body.add(map, BorderLayout.WEST);
@@ -204,6 +223,7 @@ final class PreviewPane extends JPanel {
                    @Nullable Surroundings around, @Nullable SheetSlice slice) {
         List<Occurrence> occurrences = file.occurrences();
         Occurrence current = occurrences.get(occurrenceIndex);
+        sourceShown = false;
         int total = file.keptMatches();
         String text = "Výskyt " + (flatIndex + 1) + " z " + total;
         if (file.hitCount() > total) {
@@ -224,9 +244,14 @@ final class PreviewPane extends JPanel {
         }
         jumps.setVisible(occurrences.size() > 1);
 
+        SourceSlice lines = around == null ? null : around.source();
         if (slice != null) {
             sheet.show(slice, visibleColumns, showEmptyColumns);
             ((CardLayout) bodyCards.getLayout()).show(bodyCards, SHEET);
+        } else if (lines != null) {
+            sourceShown = true;
+            source.show(lines, lines.reformatted() ? 0 : matchIndex);
+            ((CardLayout) bodyCards.getLayout()).show(bodyCards, SOURCE);
         } else {
             passage.show(current, matchIndex, around);
             ((CardLayout) bodyCards.getLayout()).show(bodyCards, PASSAGE);
@@ -242,6 +267,17 @@ final class PreviewPane extends JPanel {
                 Rectangle cell = sheet.matchCorner();
                 if (cell != null) {
                     sheet.scrollRectToVisible(new Rectangle(cell.x, Math.max(0, cell.y - 40), cell.width, cell.height + 80));
+                }
+                return;
+            }
+            if (sourceShown) {
+                Rectangle line = source.currentBounds();
+                if (line != null) {
+                    int height = sourceScroll.getViewport().getHeight();
+                    int width = sourceScroll.getViewport().getWidth();
+                    int y = Math.max(0, Math.min(line.y - height / 3, source.getHeight() - height));
+                    int x = line.x + line.width > width ? Math.max(0, line.x - width / 3) : 0;
+                    sourceScroll.getViewport().setViewPosition(new java.awt.Point(x, Math.max(0, y)));
                 }
                 return;
             }

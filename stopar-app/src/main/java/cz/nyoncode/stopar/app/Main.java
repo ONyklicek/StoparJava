@@ -5,12 +5,17 @@ import cz.nyoncode.stopar.core.extract.Extractors;
 import cz.nyoncode.stopar.core.settings.AppSettings;
 import cz.nyoncode.stopar.core.util.CancellationToken;
 import cz.nyoncode.stopar.ui.dialog.SplashWindow;
+import cz.nyoncode.stopar.ui.log.LogWindow;
 import cz.nyoncode.stopar.ui.main.MainWindow;
 import cz.nyoncode.stopar.ui.theme.Theme;
 
 import javax.swing.JOptionPane;
 import javax.swing.SwingUtilities;
 import java.awt.Window;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Locale;
 
 /**
@@ -25,6 +30,12 @@ public final class Main {
     public static void main(String[] args) {
         // Czech everywhere the JDK formats something on its own (file choosers, option panes).
         Locale.setDefault(new Locale("cs", "CZ"));
+        // With anything to search for on the command line there is no window: a script, a scheduled task.
+        if (CommandLine.wanted(args)) {
+            System.setProperty("java.awt.headless", "true");
+            System.exit(CommandLine.runOnConsole(args));
+            return;
+        }
         System.setProperty("awt.useSystemAAFontSettings", "on");
         System.setProperty("swing.aatext", "true");
         for (String arg : args) {
@@ -35,7 +46,29 @@ public final class Main {
             }
         }
 
+        List<String> logs = CommandLine.logFiles(args);
+        if (!logs.isEmpty()) {
+            SwingUtilities.invokeLater(() -> startLogReader(logs));
+            return;
+        }
+
         SwingUtilities.invokeLater(Main::start);
+    }
+
+    /** Only the log reader, on the files given; the program ends with its last window. */
+    private static void startLogReader(List<String> files) {
+        AppSettings settings;
+        try {
+            settings = AppSettings.load();
+        } catch (RuntimeException | LinkageError e) {
+            settings = new AppSettings();
+        }
+        Theme.apply(Theme.Mode.fromSetting(settings.getTheme()));
+        List<Path> paths = new ArrayList<>();
+        for (String file : files) {
+            paths.add(Paths.get(file).toAbsolutePath());
+        }
+        LogWindow.openStandalone(paths);
     }
 
     private static void start() {

@@ -7,13 +7,17 @@ import cz.nyoncode.stopar.core.query.Join;
 import cz.nyoncode.stopar.core.query.Query;
 import cz.nyoncode.stopar.core.search.ExpressionMatcher;
 import cz.nyoncode.stopar.core.search.SearchOptions;
+import cz.nyoncode.stopar.core.search.TermList;
+import cz.nyoncode.stopar.core.util.Plural;
 import cz.nyoncode.stopar.core.settings.AppSettings;
 import cz.nyoncode.stopar.core.util.Texts;
+import cz.nyoncode.stopar.ui.component.CappedScroll;
 import cz.nyoncode.stopar.ui.component.Card;
 import cz.nyoncode.stopar.ui.component.Expander;
 import cz.nyoncode.stopar.ui.component.FolderRow;
 import cz.nyoncode.stopar.ui.component.SegmentedSwitch;
 import cz.nyoncode.stopar.ui.component.TermRow;
+import cz.nyoncode.stopar.ui.dialog.TermListDialog;
 import cz.nyoncode.stopar.ui.theme.FlatButtonUI;
 import cz.nyoncode.stopar.ui.theme.FlatTextFieldUI;
 import cz.nyoncode.stopar.ui.theme.Fonts;
@@ -32,6 +36,8 @@ import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JRadioButton;
 import javax.swing.JTextField;
+import javax.swing.TransferHandler;
+import javax.swing.SwingUtilities;
 import java.awt.BorderLayout;
 import java.awt.Component;
 import java.awt.Dimension;
@@ -39,7 +45,14 @@ import java.awt.FlowLayout;
 import java.awt.GridBagConstraints;
 import java.awt.GridBagLayout;
 import java.awt.Insets;
+import java.awt.event.HierarchyBoundsAdapter;
+import java.awt.event.HierarchyEvent;
+import java.awt.datatransfer.DataFlavor;
+import java.awt.datatransfer.StringSelection;
+import java.awt.datatransfer.Transferable;
+import java.awt.datatransfer.UnsupportedFlavorException;
 import java.io.File;
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -64,12 +77,19 @@ final class SearchForm {
         void clearHistory();
     }
 
+    /** Rows on screen before the stack scrolls. */
+    private static final int FOLDER_ROWS_SHOWN = 4;
+    private static final int TERM_ROWS_SHOWN = 5;
+    private static final int FOLDER_ROW = 38;
+    private static final int TERM_ROW = 40;
+
     private final AppSettings settings;
     private final Actions actions;
 
     private final JPanel root = Card.clear(null);
     private final List<FolderRow> folderRows = new ArrayList<>();
     private final JPanel folderStack = Card.clear(null);
+    private final CappedScroll folderScroll;
     private final JButton addFolder;
     private final JCheckBox forget = Ui.check("Nepamatovat si složky", false);
     private final JButton clearHistory;
@@ -79,7 +99,11 @@ final class SearchForm {
     private final JButton searchButton;
     private final List<TermRow> termRows = new ArrayList<>();
     private final JPanel termStack = Card.clear(null);
+    private final CappedScroll termScroll;
     private final JButton addTerm;
+    private final JButton loadTerms;
+    private final JButton clearTerms;
+    private final JLabel termCount = Ui.muted("");
     private final JPanel joinPanel = Card.clear(new FlowLayout(FlowLayout.LEFT, 10, 0));
     private final JRadioButton joinAll = new JRadioButton("všechny výrazy");
     private final JRadioButton joinAny = new JRadioButton("kterýkoli z nich");
@@ -112,6 +136,8 @@ final class SearchForm {
 
         // ---------------------------------------------------------------- where
         folderStack.setLayout(new BoxLayout(folderStack, BoxLayout.Y_AXIS));
+        // Four folders on screen; more scroll, so the results keep their room.
+        folderScroll = new CappedScroll(folderStack, () -> cap(FOLDER_ROWS_SHOWN, FOLDER_ROW, 0.13));
         addFolder = Ui.button("Přidat složku", FlatButtonUI.SUBTLE, e -> addFolderRow("").focusField());
         addFolder.setIcon(Icons.glyph(Icons.Glyph.ADD, 14));
         clearHistory = Ui.button("Vymazat historii", FlatButtonUI.SUBTLE, e -> actions.clearHistory());
@@ -133,7 +159,7 @@ final class SearchForm {
 
         Card where = new Card(new BorderLayout(0, 6));
         where.add(Ui.caption("KDE HLEDAT"), BorderLayout.NORTH);
-        where.add(folderStack, BorderLayout.CENTER);
+        where.add(folderScroll, BorderLayout.CENTER);
         where.add(whereFooter, BorderLayout.SOUTH);
 
         // ---------------------------------------------------------------- what
@@ -158,11 +184,23 @@ final class SearchForm {
         searchButton.setFont(Fonts.semibold(13.5f));
 
         termStack.setLayout(new BoxLayout(termStack, BoxLayout.Y_AXIS));
+        termScroll = new CappedScroll(termStack, () -> cap(TERM_ROWS_SHOWN, TERM_ROW, 0.17));
         addTerm = Ui.button("Přidat výraz", FlatButtonUI.SUBTLE, e -> {
             forgetComposedQuery();
-            addTermRow().focusField();
+            TermRow row = addTermRow();
+            termScroll.reveal(row);
+            row.focusField();
         });
         addTerm.setIcon(Icons.glyph(Icons.Glyph.ADD, 14));
+        loadTerms = Ui.button("Seznam výrazů…", FlatButtonUI.SUBTLE, e -> editTermList());
+        loadTerms.setToolTipText("Zadat, vložit nebo načíst ze souboru TXT či CSV celý seznam hledaných výrazů "
+                + "nebo názvů souborů, jeden na řádek");
+        clearTerms = Ui.button("Odebrat všechny", FlatButtonUI.SUBTLE, e -> {
+            clearTermRows();
+            validateLive();
+        });
+        clearTerms.setVisible(false);
+        installListPaste(queryBox);
 
         ButtonGroup join = new ButtonGroup();
         join.add(joinAll);
@@ -193,9 +231,9 @@ final class SearchForm {
         fields.setLayout(new BoxLayout(fields, BoxLayout.Y_AXIS));
         queryBox.setAlignmentX(Component.LEFT_ALIGNMENT);
         queryBox.setMaximumSize(new Dimension(Integer.MAX_VALUE, 36));
-        termStack.setAlignmentX(Component.LEFT_ALIGNMENT);
+        termScroll.setAlignmentX(Component.LEFT_ALIGNMENT);
         fields.add(queryBox);
-        fields.add(termStack);
+        fields.add(termScroll);
         queryGrid.add(fields, c);
         c.gridx = 2;
         c.weightx = 0;
@@ -208,7 +246,13 @@ final class SearchForm {
         c.gridwidth = 2;
         c.fill = GridBagConstraints.HORIZONTAL;
         JPanel termFooter = Card.clear(new BorderLayout());
-        termFooter.add(addTerm, BorderLayout.WEST);
+        JPanel termButtons = Card.clear(new FlowLayout(FlowLayout.LEFT, 0, 0));
+        termButtons.add(addTerm);
+        termButtons.add(loadTerms);
+        termButtons.add(clearTerms);
+        termButtons.add(Box.createHorizontalStrut(6));
+        termButtons.add(termCount);
+        termFooter.add(termButtons, BorderLayout.WEST);
         termFooter.add(joinPanel, BorderLayout.CENTER);
         queryGrid.add(termFooter, c);
         c.gridy = 2;
@@ -260,7 +304,23 @@ final class SearchForm {
         root.add(Box.createVerticalStrut(10));
         root.add(what);
 
+        // The stacks take a share of the window, so they give room back when the window gets smaller.
+        root.addHierarchyBoundsListener(new HierarchyBoundsAdapter() {
+            @Override
+            public void ancestorResized(HierarchyEvent e) {
+                folderScroll.revalidate();
+                termScroll.revalidate();
+            }
+        });
+
         restore();
+    }
+
+    /** At most {@code rows} rows, at most that share of the window, at least one row. */
+    private int cap(int rows, int row, double share) {
+        Component window = root.getTopLevelAncestor();
+        int height = window == null ? 800 : window.getHeight();
+        return Math.max(row, Math.min(rows * row, (int) (height * share)));
     }
 
     private JPanel buildFilters() {
@@ -409,6 +469,7 @@ final class SearchForm {
         folderRows.add(row);
         folderStack.add(row);
         updateFolderRows();
+        folderScroll.reveal(row);
         return row;
     }
 
@@ -428,6 +489,8 @@ final class SearchForm {
         }
         folderStack.revalidate();
         folderStack.repaint();
+        folderScroll.revalidate();
+        root.revalidate();
     }
 
     void refreshHistory() {
@@ -510,9 +573,125 @@ final class SearchForm {
 
     private void updateTermRows() {
         joinPanel.setVisible(!termRows.isEmpty());
+        clearTerms.setVisible(termRows.size() > 1);
+        termCount.setText(termRows.size() < TERM_ROWS_SHOWN ? ""
+                : Plural.count(termRows.size() + (queryBox.getText().isEmpty() ? 0 : 1L), "výraz", "výrazy", "výrazů"));
         termStack.revalidate();
         termStack.repaint();
+        termScroll.revalidate();
         root.revalidate();
+    }
+
+    /**
+     * The terms as one block of text to edit, paste into or fill from a file. What comes back replaces
+     * every term on screen, so lines deleted there are gone here too.
+     */
+    private void editTermList() {
+        List<String> current = composed != null ? new ArrayList<>() : buildOptions().termList();
+        List<String> edited = TermListDialog.open(SwingUtilities.getWindowAncestor(root), current);
+        if (edited == null) {
+            return;
+        }
+        forgetComposedQuery();
+        clearTermRows();
+        queryBox.setText("");
+        if (edited.isEmpty()) {
+            validateLive();
+            queryBox.requestFocusInWindow();
+            return;
+        }
+        useTerms(edited, "ze seznamu");
+    }
+
+    /**
+     * Fills the query and the further terms from a list. A list of names is almost always "any of
+     * these": no file is called a hundred things at once, so the join switches to that.
+     */
+    void useTerms(List<String> terms, String from) {
+        if (terms.isEmpty()) {
+            return;
+        }
+        boolean wasComposed = composed != null;
+        forgetComposedQuery();
+        List<String> rest = terms;
+        if (wasComposed || Texts.isBlank(queryBox.getText())) {
+            queryBox.setText(terms.get(0));
+            rest = terms.subList(1, terms.size());
+        }
+        for (String term : rest) {
+            addTermRow().setTerm(term);
+        }
+        if (terms.size() > 1 && !joinAny.isSelected()) {
+            joinAny.setSelected(true);
+            settings.setTermJoin(Join.ANY);
+        }
+        updateTermRows();
+        validateLive();
+        actions.notice("Načteno " + Plural.count(terms.size(), "výraz", "výrazy", "výrazů") + " " + from
+                + (termRows.isEmpty() ? "." : "; soubor musí obsahovat kterýkoli z nich."));
+    }
+
+    /**
+     * Several lines pasted into the query box — a column copied out of Excel — become one term each,
+     * instead of one long line with the breaks turned into spaces.
+     */
+    private void installListPaste(JTextField box) {
+        TransferHandler original = box.getTransferHandler();
+        box.setTransferHandler(new TransferHandler() {
+            private static final long serialVersionUID = 1L;
+
+            @Override
+            public boolean importData(TransferSupport support) {
+                List<String> lines = pastedLines(support);
+                if (lines.size() > 1) {
+                    if (Texts.isBlank(box.getSelectedText()) || box.getSelectedText().equals(box.getText())) {
+                        box.setText("");
+                    }
+                    useTerms(lines, "ze schránky");
+                    return true;
+                }
+                return original != null && original.importData(support);
+            }
+
+            @Override
+            public boolean canImport(TransferSupport support) {
+                return original != null && original.canImport(support);
+            }
+
+            @Override
+            public int getSourceActions(JComponent c) {
+                return original == null ? NONE : original.getSourceActions(c);
+            }
+
+            @Override
+            protected Transferable createTransferable(JComponent c) {
+                return new StringSelection(box.getSelectedText() == null ? "" : box.getSelectedText());
+            }
+
+            @Override
+            protected void exportDone(JComponent source, Transferable data, int action) {
+                if (action == MOVE) {
+                    box.replaceSelection("");
+                }
+            }
+        });
+    }
+
+    private static List<String> pastedLines(TransferHandler.TransferSupport support) {
+        try {
+            if (!support.isDataFlavorSupported(DataFlavor.stringFlavor)) {
+                return new ArrayList<>();
+            }
+            Object data = support.getTransferable().getTransferData(DataFlavor.stringFlavor);
+            String text = data == null ? "" : data.toString();
+            if (text.indexOf('\n') < 0 && text.indexOf('\r') < 0) {
+                return new ArrayList<>();
+            }
+            // Tab-separated, as Excel copies cells: the first column, the same as from a CSV.
+            return TermList.parse(text.replace('\t', ';'), text.indexOf('\t') >= 0);
+        } catch (UnsupportedFlavorException | IOException | RuntimeException e) {
+            return new ArrayList<>();
+        }
     }
 
     // ---------------------------------------------------------------- query
@@ -632,7 +811,9 @@ final class SearchForm {
     /** File-name mode never opens a file, so the options that only apply to content are greyed out. */
     private void applyModeAvailability(SearchMode mode) {
         boolean content = mode != SearchMode.FILE_NAMES;
-        zipBox.setEnabled(content);
+        zipBox.setToolTipText(content
+                ? "Hledat i v souborech uvnitř archivů ZIP"
+                : "Hledat i v názvech souborů uvnitř archivů ZIP");
         maxSizeBox.setEnabled(content);
         queryBox.putClientProperty(FlatTextFieldUI.PLACEHOLDER, mode == SearchMode.FILE_NAMES
                 ? "název souboru, může být i s hvězdičkou: faktura*2026*.pdf"
@@ -652,6 +833,8 @@ final class SearchForm {
         }
         addFolder.setEnabled(!value);
         addTerm.setEnabled(!value);
+        loadTerms.setEnabled(!value);
+        clearTerms.setEnabled(!value);
         modeSwitch.setEnabled(!value);
         filters.setEnabled(!value);
     }

@@ -214,6 +214,11 @@ final class ResultsTable {
     }
 
     void select(FileResult result) {
+        select(result, true);
+    }
+
+    /** Selects the row; with {@code reveal} also scrolls it into view. */
+    void select(FileResult result, boolean reveal) {
         int index = model.rows.indexOf(result);
         if (index < 0) {
             return;
@@ -223,7 +228,9 @@ final class ResultsTable {
             return;
         }
         table.getSelectionModel().setSelectionInterval(view, view);
-        table.scrollRectToVisible(table.getCellRect(view, 0, true));
+        if (reveal) {
+            table.scrollRectToVisible(table.getCellRect(view, 0, true));
+        }
     }
 
     @Nullable FileResult rowAt(int viewRow) {

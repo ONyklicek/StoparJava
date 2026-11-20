@@ -50,7 +50,7 @@ final class StatusBar {
             new EnumMap<>(cz.nyoncode.stopar.ui.theme.Theme.Mode.class);
     private String currentPath = "";
 
-    StatusBar(Runnable toggleErrors, Runnable help, Consumer<Theme.Mode> theme) {
+    StatusBar(Runnable toggleErrors, Runnable help, Runnable logReader, Consumer<Theme.Mode> theme) {
         root.setBorder(BorderFactory.createEmptyBorder(8, 4, 2, 4));
         percent.setPreferredSize(new Dimension(44, 18));
 
@@ -70,6 +70,8 @@ final class StatusBar {
         errors.setToolTipText("Soubory, do kterých se nepodařilo nebo nesmělo nahlédnout");
 
         JButton helpButton = Ui.iconButton(Icons.Glyph.HELP, "Nápověda (F1)", null, e -> help.run());
+        JButton logButton = Ui.button("Čtečka logů…", FlatButtonUI.SUBTLE, e -> logReader.run());
+        logButton.setToolTipText("Otevřít libovolný log a sledovat, co do něj přibývá");
 
         JPanel switcher = new JPanel(new FlowLayout(FlowLayout.LEFT, 2, 0)) {
             private static final long serialVersionUID = 1L;
@@ -99,6 +101,7 @@ final class StatusBar {
         JPanel right = Card.clear(new FlowLayout(FlowLayout.RIGHT, 8, 0));
         right.add(currentFile);
         right.add(errors);
+        right.add(logButton);
         right.add(helpButton);
         right.add(switcher);
 

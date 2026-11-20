@@ -40,9 +40,12 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
+import java.util.LinkedHashMap;
 import java.util.Set;
 import java.util.TreeSet;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -139,6 +142,7 @@ class EndToEndTest {
         Set<String> expected = new TreeSet<>();
         expected.addAll(TextReaders.PLAIN);
         expected.addAll(TextReaders.MARKUP);
+        expected.addAll(TextReaders.XML);
         expected.addAll(TextReaders.BINARY_ONLY);
         expected.addAll(Arrays.asList(".rtf", ".eml",
                 ".docx", ".docm", ".dotx", ".dotm",
@@ -249,5 +253,98 @@ class EndToEndTest {
         assertTrue(names.contains("Zakazky/smlouva.docx"), names.toString());
         assertTrue(names.contains("Archiv/stary.xls"), names.toString());
         assertTrue(names.contains(ResultArchive.LIST_NAME), names.toString());
+    }
+
+    /** Every entry of an archive written by the export: path → bytes. */
+    private static Map<String, byte[]> unpack(Path zip) throws IOException {
+        Map<String, byte[]> entries = new LinkedHashMap<>();
+        ZipArchive archive = ZipArchive.open(new BytesInput(Files.readAllBytes(zip)));
+        for (ZipArchive.Entry entry : archive.entries()) {
+            entries.put(entry.fullName(), archive.read(entry, 100_000_000));
+        }
+        return entries;
+    }
+
+    @Test
+    void fromAnArchiveOnlyTheMatchingFilesAreExportedWhole(@TempDir Path tree, @TempDir Path out) throws Exception {
+        byte[] contract = new Docx().document("Smlouva", "Zákazka 4471 v záloze").build();
+        byte[] note = "zakazka 4471 poznamka\n".getBytes(StandardCharsets.UTF_8);
+        byte[] other = new Docx().document("Nic tu není").build();
+        Path folder = Files.createDirectories(tree.resolve("Zalohy/2026"));
+        Files.write(folder.resolve("zaloha.zip"), new ZipWriter()
+                .folder("smlouvy/")
+                .add("smlouvy/smlouva-řezáč.docx", contract)
+                .stored("poznamky/poznamka.txt", note)
+                .add("smlouvy/jina.docx", other)
+                .add("obrazek.bin", new byte[] {1, 2, 3}).build());
+        Files.write(folder.resolve("mimo.txt"), "zakazka 4471".getBytes(StandardCharsets.UTF_8));
+
+        SearchOptions options = new SearchOptions();
+        options.setRootPath(tree.toString());
+        options.setQuery("zakazka 4471");
+        options.setMode(SearchMode.CONTENT);
+        options.setSearchZip(true);
+        List<FileResult> results = search(options).results;
+        assertEquals(2, results.size(), results.toString());
+
+        Path target = out.resolve("nalezy.zip");
+        ResultArchive.Report report = ResultArchive.write(target, results, options.rootList(), true, false, true,
+                options, new CancellationToken(), (done, total, path) -> {
+                });
+
+        assertTrue(report.skipped().isEmpty(), report.skipped().toString());
+        assertEquals(3, report.files());
+        Map<String, byte[]> entries = unpack(target);
+        assertEquals(new TreeSet<>(Arrays.asList(
+                        "Zalohy/2026/mimo.txt",
+                        "Zalohy/2026/zaloha (zip)/smlouvy/smlouva-řezáč.docx",
+                        "Zalohy/2026/zaloha (zip)/poznamky/poznamka.txt",
+                        ResultArchive.LIST_NAME, ResultArchive.RECORD_NAME)),
+                new TreeSet<>(entries.keySet()));
+        // Taken out whole: byte for byte what was packed in the original archive.
+        assertArrayEquals(contract, entries.get("Zalohy/2026/zaloha (zip)/smlouvy/smlouva-řezáč.docx"));
+        assertArrayEquals(note, entries.get("Zalohy/2026/zaloha (zip)/poznamky/poznamka.txt"));
+
+        // And it opens: searching the unpacked export finds the same text in the same file.
+        Path unpacked = Files.createDirectories(out.resolve("rozbaleno"));
+        for (Map.Entry<String, byte[]> entry : entries.entrySet()) {
+            Path file = unpacked.resolve(entry.getKey());
+            Files.createDirectories(file.getParent());
+            Files.write(file, entry.getValue());
+        }
+        SearchOptions again = new SearchOptions();
+        again.setRootPath(unpacked.toString());
+        again.setQuery("zakazka 4471");
+        again.setMode(SearchMode.CONTENT);
+        assertEquals("Odstavec 2", search(again).result("smlouva-řezáč.docx").location());
+
+        String record = new String(entries.get(ResultArchive.RECORD_NAME), StandardCharsets.UTF_8);
+        assertTrue(record.contains("zaloha.zip → smlouvy/smlouva-řezáč.docx"), record);
+        assertTrue(record.contains("zakazka 4471"), record);
+    }
+
+    @Test
+    void namesFoundInsideAnArchiveAreExportedOnTheirOwn(@TempDir Path tree, @TempDir Path out) throws Exception {
+        byte[] invoice = new byte[] {37, 80, 68, 70, 0, 1, 2};
+        Files.write(Files.createDirectories(tree.resolve("Zalohy")).resolve("zaloha.zip"), new ZipWriter()
+                .add("2026/faktura-novak.pdf", invoice)
+                .add("2026/smlouva.pdf", new byte[] {9}).build());
+
+        SearchOptions options = new SearchOptions();
+        options.setRootPath(tree.toString());
+        options.setQuery("faktura");
+        options.setMode(SearchMode.FILE_NAMES);
+        options.setSearchZip(true);
+        List<FileResult> results = search(options).results;
+
+        Path target = out.resolve("nalezy.zip");
+        ResultArchive.write(target, results, options.rootList(), false, false, true, options,
+                new CancellationToken(), (done, total, path) -> {
+                });
+
+        Map<String, byte[]> entries = unpack(target);
+        assertEquals(new TreeSet<>(Arrays.asList("Zalohy/zaloha (zip)/2026/faktura-novak.pdf", ResultArchive.RECORD_NAME)),
+                new TreeSet<>(entries.keySet()));
+        assertArrayEquals(invoice, entries.get("Zalohy/zaloha (zip)/2026/faktura-novak.pdf"));
     }
 }

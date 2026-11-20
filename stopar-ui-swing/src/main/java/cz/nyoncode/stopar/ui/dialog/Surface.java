@@ -10,13 +10,13 @@ import java.awt.LayoutManager;
 import java.util.function.Function;
 
 /** A panel filled with a colour of the palette in force, picked at paint time. */
-final class Surface extends JPanel {
+public final class Surface extends JPanel {
 
     private static final long serialVersionUID = 1L;
 
     private final transient Function<Palette, Color> colour;
 
-    Surface(LayoutManager layout, Function<Palette, Color> colour) {
+    public Surface(LayoutManager layout, Function<Palette, Color> colour) {
         super(layout);
         this.colour = colour;
         setOpaque(true);

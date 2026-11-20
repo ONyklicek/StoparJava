@@ -9,6 +9,8 @@ import cz.nyoncode.stopar.core.model.SearchMode;
 import cz.nyoncode.stopar.core.preview.Context;
 import cz.nyoncode.stopar.core.preview.SheetSlice;
 import cz.nyoncode.stopar.core.preview.Sheets;
+import cz.nyoncode.stopar.core.preview.SourceSlice;
+import cz.nyoncode.stopar.core.preview.Sources;
 import cz.nyoncode.stopar.core.preview.Surroundings;
 import cz.nyoncode.stopar.core.search.SearchOptions;
 import cz.nyoncode.stopar.core.util.CancellationToken;
@@ -45,6 +47,9 @@ final class PreviewController {
     private static final int DETACHED_DELAY = 300;
     private static final int DETACHED_BUDGET_CHARS = 120_000;
     private static final int DETACHED_CELL_BUDGET = 20_000;
+    /** Lines either side of a match in a text file: what the panel has room for. */
+    private static final int SOURCE_RADIUS = 12;
+    private static final int DETACHED_SOURCE_RADIUS = 40;
 
     private final PreviewPane pane;
     private final Supplier<SearchOptions> options;
@@ -107,6 +112,15 @@ final class PreviewController {
 
     @Nullable FileResult file() {
         return file;
+    }
+
+    /** The block being looked at, or null. */
+    @Nullable Occurrence occurrence() {
+        FileResult current = file;
+        if (current == null || occurrenceIndex >= current.occurrences().size()) {
+            return null;
+        }
+        return current.occurrences().get(occurrenceIndex);
     }
 
     // ---------------------------------------------------------------- showing
@@ -233,9 +247,12 @@ final class PreviewController {
         CancellationToken token = new CancellationToken();
         panelRead = token;
         panelReadKey = key;
+        String location = occurrence.location();
         reader.execute(() -> {
-            SheetSlice slice = Sheets.read(path, block, run, token);
-            Surroundings around = slice != null ? Surroundings.NONE : Context.read(path, block, run, token);
+            SourceSlice lines = Sources.read(path, location, run, SOURCE_RADIUS, token);
+            SheetSlice slice = lines != null ? null : Sheets.read(path, block, run, token);
+            Surroundings around = lines != null ? new Surroundings(lines)
+                    : slice != null ? Surroundings.NONE : Context.read(path, block, run, token);
             // Stopped part-way, what came back is not the neighbourhood and must not be remembered as one.
             if (token.isCancelled()) {
                 return;
@@ -361,9 +378,12 @@ final class PreviewController {
         stopDetachedRead();
         CancellationToken token = new CancellationToken();
         detachedRead = token;
+        String location = occurrence.location();
         reader.execute(() -> {
-            SheetSlice slice = Sheets.read(path, block, run, reach, DETACHED_CELL_BUDGET, token);
-            Surroundings around = slice != null ? Surroundings.NONE
+            // The wider window reads lines in proportion: four blocks of a document are a dozen lines of a file.
+            SourceSlice lines = Sources.read(path, location, run, Math.max(DETACHED_SOURCE_RADIUS, reach * 6), token);
+            SheetSlice slice = lines != null ? null : Sheets.read(path, block, run, reach, DETACHED_CELL_BUDGET, token);
+            Surroundings around = lines != null ? new Surroundings(lines) : slice != null ? Surroundings.NONE
                     : Context.read(path, block, run, reach, DETACHED_BUDGET_CHARS, token);
             if (token.isCancelled()) {
                 return;
