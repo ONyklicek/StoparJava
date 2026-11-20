@@ -172,11 +172,7 @@ public final class LogFollower {
         try {
             attributes = Files.readAttributes(path, BasicFileAttributes.class);
         } catch (NoSuchFileException e) {
-            boolean wasThere = offset >= 0;
-            offset = -1;
-            size = -1;
-            return wasThere ? new Update(true, true, Lists.of(), null, 0, 0, false)
-                    : new Update(false, true, Lists.of(), null, 0, 0, false);
+            return gone();
         }
         long nowSize = attributes.size();
         long nowModified = attributes.lastModifiedTime().toMillis();
@@ -185,7 +181,14 @@ public final class LogFollower {
             return Update.NONE;
         }
 
-        try (FileChannel channel = FileChannel.open(path, StandardOpenOption.READ)) {
+        FileChannel opened;
+        try {
+            opened = FileChannel.open(path, StandardOpenOption.READ);
+        } catch (NoSuchFileException e) {
+            // Renamed away by a rotation between the look at its size and the open: as good as not there.
+            return gone();
+        }
+        try (FileChannel channel = opened) {
             long length = channel.size();
             boolean start = offset < 0;
             if (!start) {
@@ -207,6 +210,14 @@ public final class LogFollower {
             }
             return next(channel, length, false, 0);
         }
+    }
+
+    /** The file is not there; the next look that finds one starts it over. */
+    private Update gone() {
+        boolean wasThere = offset >= 0;
+        offset = -1;
+        size = -1;
+        return new Update(wasThere, true, Lists.of(), null, 0, 0, false);
     }
 
     /** The first look, or a look after the file was replaced: the encoding, and the end of the file. */
