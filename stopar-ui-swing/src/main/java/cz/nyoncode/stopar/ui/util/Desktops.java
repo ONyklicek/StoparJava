@@ -55,8 +55,8 @@ public final class Desktops {
 
     /**
      * The extension as the system's launcher reads it, lower case with its dot, or empty. Windows drops
-     * trailing dots and spaces, so {@code faktura.exe.} runs as an .exe; a leading dot belongs to the
-     * name ({@code .profile} has no extension).
+     * trailing dots and spaces, so {@code faktura.exe.} runs as an .exe; and a name that is only an
+     * extension, such as {@code .bat}, is taken by Windows for a batch file and run.
      */
     static String launcherExtension(String path) {
         int slash = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'));
@@ -67,7 +67,7 @@ public final class Desktops {
         }
         name = name.substring(0, end);
         int dot = name.lastIndexOf('.');
-        return dot > 0 ? name.substring(dot).toLowerCase(Locale.ROOT) : "";
+        return dot >= 0 ? name.substring(dot).toLowerCase(Locale.ROOT) : "";
     }
 
     /** Types every system opens in an application of their own; an executable bit on them changes nothing. */

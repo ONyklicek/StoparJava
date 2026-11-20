@@ -21,11 +21,13 @@ class DesktopsTest {
     Path temp;
 
     @Test
-    @DisplayName("Trailing dots and spaces do not hide a program; a leading dot is part of the name")
+    @DisplayName("Trailing dots and spaces do not hide a program, nor does a name that is only an extension")
     void extensionAsTheLauncherSeesIt() {
         assertEquals(".exe", Desktops.launcherExtension("C:\\\\Faktury\\\\faktura.exe."));
         assertEquals(".exe", Desktops.launcherExtension("C:\\\\Faktury\\\\faktura.EXE . ."));
-        assertEquals("", Desktops.launcherExtension("/home/a/.profile"));
+        assertEquals(".bat", Desktops.launcherExtension("C:\\Faktury\\.bat"));
+        assertTrue(Desktops.isExecutable("C:\\Faktury\\.bat"));
+        assertTrue(Desktops.isExecutable("C:\\Faktury\\.EXE."));
         assertEquals(".pdf", Desktops.launcherExtension("/home/a/b.c/faktura.pdf"));
         assertEquals("", Desktops.launcherExtension("/home/a/b.c/nastroj"));
         assertTrue(Desktops.isExecutable("C:\\\\Faktury\\\\faktura.exe."));
