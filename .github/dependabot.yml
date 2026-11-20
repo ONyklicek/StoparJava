@@ -1,0 +1,33 @@
+# Dependabot keeps the actions and the build's Maven plugins up to date.
+# The application itself has no third-party runtime dependencies.
+version: 2
+updates:
+  # Actions are pinned to commit SHAs with the version in a comment; Dependabot updates both.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    commit-message:
+      prefix: "Actions:"
+    groups:
+      actions:
+        patterns: ["*"]
+
+  # Build plugins and the test libraries (JUnit). Nothing here ships in the application.
+  - package-ecosystem: maven
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+    commit-message:
+      prefix: "Build:"
+    groups:
+      maven-plugins:
+        patterns: ["org.apache.maven.plugins:*"]
+      test-libraries:
+        patterns: ["org.junit*"]
+    ignore:
+      # JUnit 6 needs Java 17; the build and tests run on Java 8.
+      - dependency-name: "org.junit*"
+        update-types: ["version-update:semver-major"]
