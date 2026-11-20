@@ -434,4 +434,48 @@ class ResultArchiveTest {
         assertTrue(record.contains("zaloha (zip)/v/b.txt\r\n      ← " + backup + " → v/b.txt"), record);
         assertTrue(record.contains("Nalezeno: 2 soubory, zabaleno: 2 soubory."), record);
     }
+
+    @Test
+    @DisplayName("A name inside an archive never climbs out of the export, however it hides the dots")
+    void archiveNamesNeverClimbOut() {
+        assertEquals("f/a/b", ResultArchive.join("f", "a/ ../b"));
+        assertEquals("f/a/b", ResultArchive.join("f", "a/.. /b"));
+        assertEquals("f/a/_/b", ResultArchive.join("f", "a/.../b"));
+        assertEquals("f/a/b", ResultArchive.join("f", "..\\ ..\\a/./b"));
+        Map<String, String> tops = ResultArchive.topFolders(Collections.singletonList("/mnt/z"));
+        assertEquals("b/c.txt", ResultArchive.entryName("/mnt/z/ ../b/c.txt", Collections.singletonList("/mnt/z"), tops));
+    }
+
+    @Test
+    @DisplayName("A file that unpacks into more than its archive declares stops at the declared size")
+    void aDecompressionBombStopsAtTheDeclaredSize() throws IOException {
+        Path root = temp.resolve("Zakazky");
+        Path bomb = root.resolve("bomba.zip");
+        StringBuilder big = new StringBuilder();
+        for (int i = 0; i < 100_000; i++) {
+            big.append('x');
+        }
+        zip(bomb, "velky.txt", big.toString());
+        // Make the table of contents claim 10 bytes, as a crafted archive would.
+        byte[] bytes = Files.readAllBytes(bomb);
+        for (int i = 0; i + 4 <= bytes.length; i++) {
+            if (bytes[i] == 0x50 && bytes[i + 1] == 0x4b && bytes[i + 2] == 0x01 && bytes[i + 3] == 0x02) {
+                bytes[i + 24] = 10;
+                bytes[i + 25] = 0;
+                bytes[i + 26] = 0;
+                bytes[i + 27] = 0;
+            }
+        }
+        Files.write(bomb, bytes);
+
+        Path target = temp.resolve("nalezy.zip");
+        ResultArchive.Report report = ResultArchive.write(target,
+                Collections.singletonList(archiveResult(bomb, "velky.txt")), roots(root), false, false, true,
+                CancellationToken.none(), SILENT);
+
+        assertEquals(0, report.files());
+        assertTrue(report.bytes() <= 10, "only the declared size: " + report.bytes());
+        assertEquals(1, report.skipped().size());
+        assertTrue(report.skipped().get(0).reason().contains("poškozený"), report.skipped().get(0).reason());
+    }
 }

@@ -283,7 +283,9 @@ public final class ResultArchive {
                 if (time != FileResult.UNKNOWN_TIME) {
                     entry.setTime(time);
                 }
-                try (InputStream stream = in) {
+                // No more than the archive says the file holds: one that unpacks into far more than it
+                // declares is damaged or built to fill the disk, and stops at the declared size.
+                try (InputStream stream = new Declared(in, inside.size())) {
                     zip.putNextEntry(entry);
                     long written = copy(stream, zip, buffer, token);
                     if (written >= 0) {
@@ -291,7 +293,10 @@ public final class ResultArchive {
                         packedFrom.add(new String[] {name, origin});
                     } else {
                         written = -written - 1;
-                        skipped.add(new ScanError(origin, "Soubor se nepodařilo rozbalit celý, v archivu je jen jeho část."));
+                        skipped.add(new ScanError(origin, written >= inside.size() && inside.size() >= 0
+                                ? "Soubor v archivu je po rozbalení větší, než archiv uvádí – je poškozený, "
+                                + "zabalena je jen jeho uvedená velikost."
+                                : "Soubor se nepodařilo rozbalit celý, v archivu je jen jeho část."));
                     }
                     packed.bytes += written;
                     zip.closeEntry();
@@ -313,8 +318,8 @@ public final class ResultArchive {
     /** A path from inside an archive under a folder of this archive, with nothing that climbs out of it. */
     static String join(String folder, String inside) {
         StringBuilder name = new StringBuilder(folder);
-        for (String segment : inside.split("[\\/]+")) {
-            if (segment.isEmpty() || segment.equals(".") || segment.equals("..")) {
+        for (String segment : inside.split("[\\\\/]+")) {
+            if (isDotSegment(segment)) {
                 continue;
             }
             name.append('/').append(safeSegment(segment));
@@ -399,7 +404,7 @@ public final class ResultArchive {
             name.append(top).append('/');
         }
         for (String segment : relative.split("[\\\\/]+")) {
-            if (segment.isEmpty() || segment.equals(".") || segment.equals("..")) {
+            if (isDotSegment(segment)) {
                 continue;
             }
             if (name.length() > 0 && name.charAt(name.length() - 1) != '/') {
@@ -446,7 +451,61 @@ public final class ResultArchive {
             sb.append(c < 0x20 || "<>:\"|?*".indexOf(c) >= 0 ? '_' : c);
         }
         String result = Texts.trim(sb.toString());
-        return result.isEmpty() ? "_" : result;
+        // Windows drops trailing dots and spaces, so "..." or ".. ." would be read as a step up: never
+        // let a segment of nothing but dots through, whatever else a name inside an archive tries.
+        return result.isEmpty() || isOnlyDots(result) ? "_" : result;
+    }
+
+    /**
+     * A segment that means "this folder" or "the folder above" — also once trimmed, as {@code " .."}
+     * is after {@link #safeSegment}. Left out of a path rather than written into it.
+     */
+    static boolean isDotSegment(String segment) {
+        String trimmed = Texts.trim(segment);
+        return trimmed.isEmpty() || trimmed.equals(".") || trimmed.equals("..");
+    }
+
+    private static boolean isOnlyDots(String text) {
+        for (int i = 0; i < text.length(); i++) {
+            if (text.charAt(i) != '.') {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** A stream that fails once it gives more than {@code limit} bytes. */
+    private static final class Declared extends java.io.FilterInputStream {
+        private final long limit;
+        private long read;
+
+        Declared(InputStream in, long limit) {
+            super(in);
+            this.limit = Math.max(0, limit);
+        }
+
+        @Override
+        public int read() throws IOException {
+            byte[] one = new byte[1];
+            int n = read(one, 0, 1);
+            return n <= 0 ? -1 : one[0] & 0xFF;
+        }
+
+        @Override
+        public int read(byte[] b, int off, int len) throws IOException {
+            if (read >= limit) {
+                // Exactly the declared size is fine; one byte more is not.
+                if (super.read() < 0) {
+                    return -1;
+                }
+                throw new IOException("Entry larger than declared");
+            }
+            int n = super.read(b, off, (int) Math.min(len, limit - read));
+            if (n > 0) {
+                read += n;
+            }
+            return n;
+        }
     }
 
     /** Lets a writer flush into the archive without closing it. */
