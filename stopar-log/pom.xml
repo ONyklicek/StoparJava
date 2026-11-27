@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>cz.nyoncode.stopar</groupId>
+        <artifactId>stopar-parent</artifactId>
+        <version>${revision}</version>
+    </parent>
+
+    <artifactId>stopar-log</artifactId>
+    <name>Stopař :: Log reader</name>
+    <description>Follows a log file as it is written; the window behind the UI's LogReader interface. Pure JDK.</description>
+
+    <dependencies>
+        <dependency>
+            <groupId>cz.nyoncode.stopar</groupId>
+            <artifactId>stopar-core</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>cz.nyoncode.stopar</groupId>
+            <artifactId>stopar-ui-swing</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>cz.nyoncode.stopar</groupId>
+            <artifactId>stopar-testkit</artifactId>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+</project>

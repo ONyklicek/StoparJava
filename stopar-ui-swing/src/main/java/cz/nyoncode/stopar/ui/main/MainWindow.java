@@ -29,7 +29,8 @@ import cz.nyoncode.stopar.ui.component.Notice;
 import cz.nyoncode.stopar.ui.dialog.HelpWindow;
 import cz.nyoncode.stopar.ui.dialog.QueryBuilderDialog;
 import cz.nyoncode.stopar.ui.dialog.RegexHelpPopup;
-import cz.nyoncode.stopar.ui.log.LogWindow;
+import cz.nyoncode.stopar.ui.log.LogReader;
+import cz.nyoncode.stopar.ui.log.LogReaders;
 import cz.nyoncode.stopar.ui.theme.FlatButtonUI;
 import cz.nyoncode.stopar.ui.theme.Fonts;
 import cz.nyoncode.stopar.ui.theme.Icons;
@@ -192,7 +193,7 @@ public final class MainWindow extends JFrame {
                 showNotice(message);
             }
         });
-        status = new StatusBar(this::toggleErrors, () -> openHelp(null), () -> LogWindow.choose(this), this::applyTheme);
+        status = new StatusBar(this::toggleErrors, () -> openHelp(null), logChooser(), this::applyTheme);
 
         drain = new Timer(200, e -> drainTick());
 
@@ -235,7 +236,7 @@ public final class MainWindow extends JFrame {
                 FileResult selected = results.selected();
                 showPreviewCard(selected != null);
                 preview.show(selected, 0, 0);
-                logReader.setVisible(selected != null && LogWindow.suits(selected));
+                logReader.setVisible(selected != null && suitsLog(selected));
             } else if (!e.getValueIsAdjusting()) {
                 showPreviewCard(results.selected() != null);
             }
@@ -411,7 +412,8 @@ public final class MainWindow extends JFrame {
         JMenuItem reveal = new JMenuItem("Otevřít umístění");
         reveal.addActionListener(e -> revealFile(row));
         JMenuItem log = new JMenuItem("Otevřít ve čtečce logů");
-        log.setEnabled(LogWindow.suits(row));
+        log.setVisible(LogReaders.get() != null);
+        log.setEnabled(suitsLog(row));
         log.addActionListener(e -> openLog(row));
         JMenuItem copyPath = new JMenuItem("Kopírovat celou cestu");
         copyPath.addActionListener(e -> copy(row.fullPath()));
@@ -834,7 +836,22 @@ public final class MainWindow extends JFrame {
                 line = 0;
             }
         }
-        LogWindow.open(this, file.toPath(), searchedText(), line);
+        LogReader reader = LogReaders.get();
+        if (reader != null) {
+            reader.open(this, file.toPath(), searchedText(), line);
+        }
+    }
+
+    /** Opens a log the user picks; null when the log reader is not there. */
+    private @Nullable Runnable logChooser() {
+        LogReader reader = LogReaders.get();
+        return reader == null ? null : () -> reader.choose(this);
+    }
+
+    /** Whether the log reader is there and suits a found file. */
+    private static boolean suitsLog(FileResult row) {
+        LogReader reader = LogReaders.get();
+        return reader != null && reader.suits(row);
     }
 
     /** What the last search looked for, as plain text the reader can mark; null when it was not plain text. */
@@ -1075,7 +1092,7 @@ public final class MainWindow extends JFrame {
         Ui.key(getRootPane(), "ctrl P", "detach", this::detachPreview);
         Ui.key(getRootPane(), "ctrl L", "log", () -> {
             FileResult row = results.selected();
-            if (row != null && LogWindow.suits(row)) {
+            if (row != null && suitsLog(row)) {
                 openLog(row);
             }
         });

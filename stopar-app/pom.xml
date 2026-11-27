@@ -25,6 +25,11 @@
         </dependency>
         <dependency>
             <groupId>cz.nyoncode.stopar</groupId>
+            <artifactId>stopar-log</artifactId>
+            <scope>runtime</scope>
+        </dependency>
+        <dependency>
+            <groupId>cz.nyoncode.stopar</groupId>
             <artifactId>stopar-formats-office</artifactId>
             <scope>runtime</scope>
         </dependency>

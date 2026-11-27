@@ -1,4 +1,4 @@
-package cz.nyoncode.stopar.core.log;
+package cz.nyoncode.stopar.log;
 
 import cz.nyoncode.stopar.core.annotation.Immutable;
 import cz.nyoncode.stopar.core.annotation.NotThreadSafe;

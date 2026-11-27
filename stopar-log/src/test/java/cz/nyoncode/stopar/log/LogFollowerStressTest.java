@@ -1,4 +1,4 @@
-package cz.nyoncode.stopar.core.log;
+package cz.nyoncode.stopar.log;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;

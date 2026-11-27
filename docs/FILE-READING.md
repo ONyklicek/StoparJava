@@ -181,7 +181,7 @@ anglický, takže české texty chyb ověřují jen testy s texty předanými ru
 
 ## Čtečka logů
 
-`cz.nyoncode.stopar.core.log.LogFollower` sleduje log, do kterého někdo právě zapisuje. Zásada je stejná
+`cz.nyoncode.stopar.log.LogFollower` (modul `stopar-log`) sleduje log, do kterého někdo právě zapisuje. Zásada je stejná
 jako jinde: **soubor se mezi dvěma pohledy nedrží otevřený.**
 
 * Okno se podívá každých 500 ms. Nejdřív `Files.readAttributes` (velikost, čas změny, `fileKey`). To
@@ -201,9 +201,9 @@ jako jinde: **soubor se mezi dvěma pohledy nedrží otevřený.**
 * Z velkého souboru se při otevření čte jen konec (`DEFAULT_TAIL` = 32 MB) od prvního celého řádku.
   Okno drží nejvýš milion řádků, starší zahazuje.
 
-`LogFollower` je jediná třída jádra kromě `FileInput` a `WindowsErrors`, která otevírá soubor přímo
-(`ConventionsTest` ji má na seznamu): `FileInput` zafixuje délku při otevření, kdežto sledování čte
-právě to, co přibylo za ní.
+`LogFollower` otevírá soubor přímo, ne přes `FileInput` (v jádře to smějí jen `FileInput`
+a `WindowsErrors`, hlídá `ConventionsTest`): `FileInput` zafixuje délku při otevření, kdežto sledování
+čte právě to, co přibylo za ní.
 
 Úrovně (`Highlighter.level`) se hledají u začátku řádku jako samostatné slovo – `ERROR`, `[warn]`,
 `level=info`, `SEVERE` – ne kdekoli ve zprávě. Řádek bez úrovně, který nezačíná časem (výpis zásobníku,
