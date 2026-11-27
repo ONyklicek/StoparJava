@@ -23,8 +23,9 @@ aplikaci v C#/WPF.
   U textových souborů, XML, JSON, logů, konfigurací a kódu skutečné řádky souboru s čísly a barevnou
   syntaxí; XML nebo JSON uložené na jeden řádek naformátuje.
 - **Čtečka logů.** Barevně podle úrovní, výjimky u své chyby, filtr úrovní, hledání, průběžné
-  sledování konce souboru (jako `tail -f`). Soubor nedrží otevřený, zápis do logu ani jeho rotaci nikdy
-  neblokuje.
+  sledování konce souboru (jako `tail -f`). Víceřádkový záznam (chyba s výpisem výjimky) se sbalí
+  šipkou u čísla řádku; ↑/↓ přechází po záznamech, ←/→ je sbaluje a rozbaluje, kopíruje se celý záznam.
+  Soubor nedrží otevřený, zápis do logu ani jeho rotaci nikdy neblokuje.
 - **Když něco nepřečte, řekne to.** Nepřečtené a přeskočené soubory se vypíšou.
 - **Výsledky vyexportuje** do CSV nebo XLSX, nebo **nalezené soubory zabalí do ZIP**
   se zachovanou strukturou složek, seznamem nálezů a záznamem o hledání. Z prohledaných archivů
@@ -99,6 +100,7 @@ verzi 1.2.3 a založí GitHub release s JARem a přenosným ZIPem. V `pom.xml` j
 | `stopar-reader-pdf` | vlastní čtečka textu z PDF |
 | `stopar-export-xlsx` | export do XLSX zapsaný přímo jako SpreadsheetML |
 | `stopar-ui-swing` | okno ve Swingu s vlastním vzhledem |
+| `stopar-log` | čtečka logů: sledování souboru a její okno |
 | `stopar-app` | spuštění, spustitelný JAR a přenosný ZIP |
 | `stopar-testkit` | generátory testovacích dokumentů (jen pro testy) |
 

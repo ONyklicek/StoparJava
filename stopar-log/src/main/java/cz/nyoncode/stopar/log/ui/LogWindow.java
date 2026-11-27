@@ -1,7 +1,7 @@
-package cz.nyoncode.stopar.ui.log;
+package cz.nyoncode.stopar.log.ui;
 
 import cz.nyoncode.stopar.core.annotation.Nullable;
-import cz.nyoncode.stopar.core.log.LogFollower;
+import cz.nyoncode.stopar.log.LogFollower;
 import cz.nyoncode.stopar.core.model.FileResult;
 import cz.nyoncode.stopar.core.preview.Sources;
 import cz.nyoncode.stopar.core.search.ExpressionMatcher;
@@ -101,6 +101,7 @@ public final class LogWindow extends JFrame {
     private final JLabel hitCounter = Ui.muted("");
     private final JCheckBox follow = Ui.check("Sledovat konec", true);
     private final JCheckBox pause = Ui.check("Pozastavit", false);
+    private final JCheckBox foldAll = Ui.check("Sbalit víceřádkové záznamy", false);
     private final JLabel summary = Ui.muted("");
     private final JLabel note = new Ui.ThemedLabel("", () -> Theme.palette().caution);
     /** A plain label: its colour says whether the file is being followed. */
@@ -121,6 +122,10 @@ public final class LogWindow extends JFrame {
         setDefaultCloseOperation(WindowConstants.DISPOSE_ON_CLOSE);
 
         view = new LogView(model);
+        view.setOnFold(head -> {
+            updateHits();
+            updateSummary();
+        });
         scroll = new JScrollPane(view, ScrollPaneConstants.VERTICAL_SCROLLBAR_ALWAYS,
                 ScrollPaneConstants.HORIZONTAL_SCROLLBAR_AS_NEEDED);
         scroll.setBorder(BorderFactory.createLineBorder(Theme.palette().border));
@@ -222,6 +227,10 @@ public final class LogWindow extends JFrame {
             applySearch(false);
         }
         setVisible(true);
+        // The log takes the keys from the start (arrows, folding); with a search, the search box does.
+        if (search == null || search.isEmpty()) {
+            view.requestFocusInWindow();
+        }
         int wanted = line;
         boolean[] jumped = {false};
         // The first look happens straight away; the jump waits for its lines.
@@ -289,6 +298,12 @@ public final class LogWindow extends JFrame {
         levels.add(all);
         updateLevelBoxes();
 
+        foldAll.setToolTipText("Ukázat z každého záznamu jen první řádek, např. bez výpisu výjimky;"
+                + " jednotlivé záznamy se rozbalí šipkou vedle čísla řádku (nebo šipkami ← →)");
+        foldAll.addActionListener(e -> applyFolding());
+        JPanel folding = Card.clear(new FlowLayout(FlowLayout.RIGHT, 0, 0));
+        folding.add(foldAll);
+
         searchBox.setPreferredSize(new Dimension(260, 32));
         searchBox.addActionListener(e -> step((e.getModifiers() & java.awt.event.ActionEvent.SHIFT_MASK) != 0 ? -1 : 1));
         Ui.onChange(searchBox, searchDelay::restart);
@@ -320,15 +335,47 @@ public final class LogWindow extends JFrame {
         right.add(pause);
         right.add(clear);
 
-        JPanel tools = Card.clear(new BorderLayout(10, 0));
-        tools.add(search, BorderLayout.WEST);
-        tools.add(right, BorderLayout.EAST);
-
         Card card = new Card(new BorderLayout(0, 10));
         card.add(top, BorderLayout.NORTH);
-        card.add(levels, BorderLayout.CENTER);
-        card.add(tools, BorderLayout.SOUTH);
+        card.add(new SplitRow(levels, folding), BorderLayout.CENTER);
+        card.add(new SplitRow(search, right), BorderLayout.SOUTH);
         return card;
+    }
+
+    /**
+     * A row with a group on the left and one on the right; when the window is too narrow for both side by
+     * side, the right one goes to a line of its own below instead of being painted over the left one.
+     */
+    private static final class SplitRow extends JPanel {
+
+        private static final long serialVersionUID = 1L;
+        private static final int GAP = 16;
+
+        private final JComponent right;
+
+        SplitRow(JComponent left, JComponent right) {
+            super(new BorderLayout(GAP, 8));
+            this.right = right;
+            setOpaque(false);
+            add(left, BorderLayout.WEST);
+            add(right, BorderLayout.EAST);
+        }
+
+        @Override
+        public void doLayout() {
+            BorderLayout layout = (BorderLayout) getLayout();
+            Component left = layout.getLayoutComponent(BorderLayout.WEST);
+            boolean fits = left == null
+                    || left.getPreferredSize().width + GAP + right.getPreferredSize().width <= getWidth();
+            String wanted = fits ? BorderLayout.EAST : BorderLayout.SOUTH;
+            if (layout.getLayoutComponent(wanted) != right) {
+                remove(right);
+                add(right, wanted);
+                // The row is now taller or shorter: the card around it has to be laid out again.
+                SwingUtilities.invokeLater(this::revalidate);
+            }
+            super.doLayout();
+        }
     }
 
     private JComponent statusBar() {
@@ -389,14 +436,43 @@ public final class LogWindow extends JFrame {
                 JPopupMenu menu = new JPopupMenu();
                 JMenuItem copy = new JMenuItem("Kopírovat vybrané řádky");
                 copy.addActionListener(a -> copySelection());
+                int clicked = view.rowAt(e.getY());
+                JMenuItem copyEntry = new JMenuItem("Kopírovat celý záznam");
+                copyEntry.setEnabled(clicked >= 0);
+                copyEntry.addActionListener(a -> {
+                    view.selectEntry(clicked);
+                    copy(view.entryText(clicked));
+                });
                 JMenuItem all = new JMenuItem("Vybrat vše");
                 all.addActionListener(a -> view.selectAll());
                 JMenuItem from = new JMenuItem("Skrýt řádky nad tímto");
                 int row = view.rowAt(e.getY());
+                int line = row < 0 ? -1 : model.lineAt(row);
+                int head = line < 0 ? -1 : model.headOf(line);
+                boolean foldable = head >= 0 && model.foldable(head);
+                boolean isFolded = foldable && model.isFolded(head);
+                JMenuItem fold = new JMenuItem(isFolded ? "Rozbalit záznam" : "Sbalit záznam");
+                fold.setEnabled(foldable);
+                fold.addActionListener(a -> view.setFolded(row, !isFolded));
+                JMenuItem foldEvery = new JMenuItem("Sbalit všechny záznamy");
+                foldEvery.addActionListener(a -> {
+                    foldAll.setSelected(true);
+                    applyFolding();
+                });
+                JMenuItem unfoldEvery = new JMenuItem("Rozbalit všechny záznamy");
+                unfoldEvery.addActionListener(a -> {
+                    foldAll.setSelected(false);
+                    applyFolding();
+                });
                 from.setEnabled(row > 0);
                 from.addActionListener(a -> hideAbove(row));
                 menu.add(copy);
+                menu.add(copyEntry);
                 menu.add(all);
+                menu.addSeparator();
+                menu.add(fold);
+                menu.add(foldEvery);
+                menu.add(unfoldEvery);
                 menu.addSeparator();
                 menu.add(from);
                 menu.show(view, e.getX(), e.getY());
@@ -575,6 +651,19 @@ public final class LogWindow extends JFrame {
         }
     }
 
+    private void applyFolding() {
+        model.setAllFolded(foldAll.isSelected());
+        view.clearSelection();
+        view.changed();
+        // Back to the log, so the arrows go on folding and moving there.
+        view.requestFocusInWindow();
+        updateHits();
+        updateSummary();
+        if (follow.isSelected()) {
+            scrollToEnd();
+        }
+    }
+
     private void applySearch(boolean jump) {
         String text = Texts.trim(searchBox.getText());
         TextMatcher matcher = null;
@@ -617,17 +706,40 @@ public final class LogWindow extends JFrame {
             from = direction > 0 ? Math.max(-1, visible.y / view.rowHeight() - 1)
                     : Math.min(rows, (visible.y + visible.height) / view.rowHeight() + 1);
         }
-        for (int k = 1; k <= rows; k++) {
-            int row = Math.floorMod(from + direction * k, rows);
-            if (model.matches(model.lineAt(row))) {
-                showRow(row);
-                if ((direction > 0 && row <= from) || (direction < 0 && row >= from)) {
-                    note.setText(direction > 0 ? "Hledání pokračuje od začátku." : "Hledání pokračuje od konce.");
-                }
-                return;
-            }
+        // From a row to a line of the file, so a hit folded away inside an entry is found too.
+        int fromLine;
+        if (from < 0) {
+            fromLine = -1;
+        } else if (from >= rows) {
+            fromLine = model.size();
+        } else {
+            fromLine = model.lineAt(from);
         }
-        hitCounter.setText("nenalezeno");
+        int line = model.nextMatch(fromLine, direction);
+        if (line < 0) {
+            hitCounter.setText("nenalezeno");
+            return;
+        }
+        boolean wrapped = direction > 0 ? line <= fromLine : line >= fromLine;
+        int row = reveal(line);
+        if (row < 0) {
+            return;
+        }
+        showRow(row);
+        if (wrapped) {
+            note.setText(direction > 0 ? "Hledání pokračuje od začátku." : "Hledání pokračuje od konce.");
+        }
+    }
+
+    /** The row a line is shown at, unfolding the entry it is folded away in; -1 when it is not shown. */
+    private int reveal(int line) {
+        int row = model.exactRowOf(line);
+        if (row < 0 && model.setFolded(line, false)) {
+            view.changed();
+            updateSummary();
+            row = model.exactRowOf(line);
+        }
+        return row;
     }
 
     private void showRow(int row) {
@@ -654,20 +766,24 @@ public final class LogWindow extends JFrame {
         if (fileLine > 0 && model.number(0) > 0) {
             line = (int) Math.max(0, Math.min(model.size() - 1, fileLine - model.number(0)));
         }
-        int row = model.rowOf(line);
-        if (row < 0) {
-            return;
-        }
         if (model.search() != null) {
-            for (int r = row; r < model.visibleCount(); r++) {
-                if (model.matches(model.lineAt(r))) {
-                    showRow(r);
+            int hit = model.nextMatch(line - 1, 1);
+            if (hit >= line) {
+                int row = reveal(hit);
+                if (row >= 0) {
+                    showRow(row);
                     return;
                 }
             }
         }
         if (fileLine > 0) {
-            showRow(row);
+            int row = reveal(line);
+            if (row < 0) {
+                row = model.rowOf(line);
+            }
+            if (row >= 0) {
+                showRow(row);
+            }
         }
     }
 
@@ -682,13 +798,20 @@ public final class LogWindow extends JFrame {
             ((JTextField) focus).copy();
             return;
         }
-        String text = view.selectedText();
+        copy(view.selectedText());
+    }
+
+    private void copy(String text) {
         if (text.isEmpty()) {
             return;
         }
+        int lines = 0;
+        for (int i = text.indexOf('\n'); i >= 0; i = text.indexOf('\n', i + 1)) {
+            lines++;
+        }
         try {
             Desktops.copy(text);
-            note.setText("Zkopírováno do schránky.");
+            note.setText("Zkopírováno do schránky: " + Plural.count(lines, "řádek", "řádky", "řádků") + ".");
         } catch (IllegalStateException e) {
             note.setText("Schránku právě používá jiná aplikace.");
         }

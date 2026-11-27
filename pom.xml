@@ -23,6 +23,8 @@
         <module>stopar-export-xlsx</module>
         <!-- Presentation and composition root. -->
         <module>stopar-ui-swing</module>
+        <!-- The log reader, behind an interface of the UI; the app finds it at run time. -->
+        <module>stopar-log</module>
         <module>stopar-app</module>
     </modules>
 
@@ -95,6 +97,11 @@
             <dependency>
                 <groupId>cz.nyoncode.stopar</groupId>
                 <artifactId>stopar-ui-swing</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>cz.nyoncode.stopar</groupId>
+                <artifactId>stopar-log</artifactId>
                 <version>${project.version}</version>
             </dependency>
         </dependencies>

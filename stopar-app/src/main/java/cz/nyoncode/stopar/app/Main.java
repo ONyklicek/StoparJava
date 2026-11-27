@@ -5,7 +5,8 @@ import cz.nyoncode.stopar.core.extract.Extractors;
 import cz.nyoncode.stopar.core.settings.AppSettings;
 import cz.nyoncode.stopar.core.util.CancellationToken;
 import cz.nyoncode.stopar.ui.dialog.SplashWindow;
-import cz.nyoncode.stopar.ui.log.LogWindow;
+import cz.nyoncode.stopar.ui.log.LogReader;
+import cz.nyoncode.stopar.ui.log.LogReaders;
 import cz.nyoncode.stopar.ui.main.MainWindow;
 import cz.nyoncode.stopar.ui.theme.Theme;
 
@@ -57,6 +58,12 @@ public final class Main {
 
     /** Only the log reader, on the files given; the program ends with its last window. */
     private static void startLogReader(List<String> files) {
+        LogReader reader = LogReaders.get();
+        if (reader == null) {
+            System.err.println("Čtečka logů v této sestavě chybí (modul stopar-log).");
+            System.exit(2);
+            return;
+        }
         AppSettings settings;
         try {
             settings = AppSettings.load();
@@ -68,7 +75,7 @@ public final class Main {
         for (String file : files) {
             paths.add(Paths.get(file).toAbsolutePath());
         }
-        LogWindow.openStandalone(paths);
+        reader.openStandalone(paths);
     }
 
     private static void start() {

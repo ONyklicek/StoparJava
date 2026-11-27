@@ -10,6 +10,7 @@ stopar-parent (pom)
 ├── stopar-reader-pdf      DocumentReader: PDF
 ├── stopar-export-xlsx     ResultWriter: .xlsx
 ├── stopar-ui-swing        Swing okno a vlastní vzhled
+├── stopar-log             LogReader: čtečka logů (LogFollower a její okno)
 └── stopar-app             Main, spustitelný JAR, přenosný ZIP
 ```
 
@@ -28,6 +29,11 @@ Cílová platforma je Java 8. Moduly nejsou JPMS moduly a vše běží na class 
 | --- | --- | --- |
 | `DocumentReader` | soubor → posloupnost bloků `(umístění, text)` | `TextReaders` (jádro), office, pdf |
 | `ResultWriter` | export tabulky nálezů | `CsvResultWriter` (jádro), `XlsxResultWriter` |
+| `LogReader` (UI) | čtečka logů, kterou hlavní okno nabízí | `SwingLogReader` (stopar-log) |
+
+Hlavní okno čtečku logů nezná přímo: najde ji přes `LogReaders` (`ServiceLoader`, soubor
+`META-INF/services/cz.nyoncode.stopar.ui.log.LogReader`). Bez modulu `stopar-log` se tlačítka čtečky
+nezobrazí a `--log` skončí hlášením.
 
 ## Tok dat
 

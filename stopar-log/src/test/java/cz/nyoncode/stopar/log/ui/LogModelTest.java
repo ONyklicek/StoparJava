@@ -1,4 +1,4 @@
-package cz.nyoncode.stopar.ui.log;
+package cz.nyoncode.stopar.log.ui;
 
 import cz.nyoncode.stopar.core.search.ExpressionMatcher;
 import cz.nyoncode.stopar.core.search.SearchOptions;
@@ -12,7 +12,9 @@ import java.util.EnumSet;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** What the reader holds: levels that carry over to a stack trace, filters, and a line still being written. */
 class LogModelTest {
@@ -69,5 +71,61 @@ class LogModelTest {
         assertEquals("2026-11-20 14:03:22 ERROR hotovo", model.line(1));
         assertEquals(1, model.count(LogLevel.ERROR));
         assertEquals(2, model.number(1));
+    }
+
+    @Test
+    @DisplayName("An error folds down to its first line; its trace still counts for the search")
+    void folding() {
+        LogModel model = new LogModel();
+        model.append(LOG);
+        assertTrue(model.foldable(1), "the error has its trace below it");
+        assertFalse(model.foldable(0), "a one-line entry has nothing to fold");
+        assertFalse(model.foldable(2), "a trace line is not where its entry starts");
+        assertEquals(1, model.headOf(3));
+        assertEquals(2, model.foldedLines(1));
+
+        assertTrue(model.setFolded(3, true), "folding from any line of the entry");
+        assertTrue(model.isFolded(1));
+        assertEquals(4, model.visibleCount());
+        assertEquals(-1, model.exactRowOf(2));
+        assertEquals(2, model.exactRowOf(4));
+
+        SearchOptions options = new SearchOptions();
+        options.setQuery("Ulozeni.java");
+        model.setSearch(new ExpressionMatcher(options, false), false);
+        assertEquals(1, model.matchingCount(), "a hit folded away is still counted");
+        assertEquals(3, model.nextMatch(0, 1), "and still found");
+        model.setSearch(new ExpressionMatcher(options, false), true);
+        assertEquals(1, model.visibleCount(), "only matching lines: folding steps aside");
+        model.setSearch(null, false);
+
+        model.setFolded(1, false);
+        assertEquals(6, model.visibleCount());
+    }
+
+    @Test
+    @DisplayName("Folding everything also folds entries still to come, and survives the oldest lines going")
+    void foldEverything() {
+        LogModel model = new LogModel();
+        model.append(LOG.subList(0, 3));
+        model.setAllFolded(true);
+        assertEquals(2, model.visibleCount());
+        model.append(LOG.subList(3, 6));
+        assertEquals(4, model.visibleCount(), "the trace line that came later is folded too");
+        assertEquals(2, model.foldedLines(1));
+
+        model.appendPartial("\tat cz.firma.Dalsi");
+        assertEquals(4, model.visibleCount(), "a trace line still being written is folded too");
+        model.appendPartial("2026-11-20 14:03:25 ERROR dalsi");
+        assertEquals(5, model.visibleCount());
+        model.dropPartial();
+        model.append(Arrays.asList("2026-11-20 14:03:25 ERROR dalsi", "\tat cz.firma.Dalsi.x(Dalsi.java:1)"));
+        assertTrue(model.isFolded(6));
+        assertEquals(1, model.foldedLines(6));
+        assertEquals(0, model.foldedLines(5), "the trace line still being written was taken back from its entry");
+        assertEquals(5, model.visibleCount());
+
+        model.setAllFolded(false);
+        assertEquals(8, model.visibleCount());
     }
 }

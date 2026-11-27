@@ -38,13 +38,10 @@ class ConventionsTest {
 
     /**
      * Where opening a file directly is the point: {@code FileInput} itself, the class that makes
-     * Windows refuse a scratch file on purpose to learn how it words the refusal, and the log follower,
-     * which reads past the length a {@code FileInput} fixes when it opens — the bytes a logger wrote
-     * since. It keeps the same rule: an NIO channel (sharing writing and deleting), opened and closed
-     * within one look, nothing held between looks.
+     * Windows refuse a scratch file on purpose to learn how it words the refusal. (The log follower, which
+     * opens a log itself within each look, now lives in the stopar-log module.)
      */
-    private static final Set<String> OPENS_FILES = new TreeSet<>(Arrays.asList("FileInput.java", "WindowsErrors.java",
-            "LogFollower.java"));
+    private static final Set<String> OPENS_FILES = new TreeSet<>(Arrays.asList("FileInput.java", "WindowsErrors.java"));
 
     /** Every folder that holds at least one class. */
     private static Set<Path> packages() throws IOException {
